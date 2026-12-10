@@ -32,6 +32,9 @@ const CONFIGS_KEY = "cv-modulaire-configs-v1";
 // edits[langue][clé] = texte modifié ; la clé identifie un texte du CV (ex. "exp-dsin:title").
 const DEFAULT_LEVEL = "B2";
 const PDF_NO_PROFILE = "Perso";
+const UNDO_DELAY_MS = 5000;
+// Version du format de sauvegarde JSON : 1 = avant les textes par profil, 2 = avec profileEdits/activeProfile.
+const BACKUP_VERSION = 2;
 // Profil « Vide » ajouté aux profils des données, sans modifier l'objet PROFILES.
 const ALL_PROFILES = { ...PROFILES, empty: { label: { fr: "Vide", en: "Empty" }, ids: [] } };
 
@@ -503,9 +506,15 @@ function renderProfiles() {
     });
     markActive(apply, presetProfileId(key));
     box.appendChild(withDelete(apply, name, () => {
+      if (!window.confirm(UI_TEXT.presetHideConfirm[state.lang])) return;
       hideProfile(key);
       saveState();
       renderProfiles();
+      showUndoToast(UI_TEXT.profileHidden[state.lang].replace("{name}", name), () => {
+        state.hiddenProfiles.delete(key);
+        saveState();
+        renderProfiles();
+      });
     }));
   });
   state.configs.forEach((config, index) => {
@@ -519,6 +528,27 @@ function renderProfiles() {
 // Le profil actif est celui dont les textes modifiés s'appliquent ; aria-current le dit aux lecteurs d'écran.
 function markActive(button, profileId) {
   if (state.activeProfile === profileId) button.setAttribute("aria-current", "true");
+}
+
+// Message avec un bouton « Annuler » qui disparaît après UNDO_DELAY_MS. Un seul à la fois : un nouveau remplace l'ancien.
+let toastTimer = null;
+function hideToast() {
+  clearTimeout(toastTimer);
+  toastTimer = null;
+  const toast = document.getElementById("toast");
+  if (toast) toast.hidden = true;
+}
+function showUndoToast(text, onUndo) {
+  const toast = document.getElementById("toast");
+  if (!toast) return;
+  const undo = chip(UI_TEXT.undo[state.lang], () => {
+    hideToast();
+    onUndo();
+  });
+  toast.replaceChildren(el("span", "", text), undo);
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, UNDO_DELAY_MS);
 }
 
 // Liste des textes modifiés pour le profil actif, avec un bouton pour revenir au texte de repli (global ou d'origine).
@@ -605,17 +635,36 @@ function loadConfig(index) {
 
 function deleteConfig(index) {
   if (!window.confirm(UI_TEXT.configDeleteConfirm[state.lang])) return;
-  state.configs.splice(index, 1);
+  const [removed] = state.configs.splice(index, 1);
+  const id = configProfileId(removed.name);
+  // Les textes modifiés de ce profil partent avec lui (sinon un futur profil du même nom les récupérerait) ; l'annulation les rend.
+  const removedEdits = state.profileEdits[id];
+  delete state.profileEdits[id];
+  const wasActive = state.activeProfile === id;
+  if (wasActive) state.activeProfile = "";
   saveConfigs();
+  saveState();
   renderProfiles();
+  renderProfileEdits();
+  showUndoToast(UI_TEXT.profileDeleted[state.lang].replace("{name}", removed.name), () => {
+    if (state.configs.some((c) => c.name === removed.name)) return;
+    state.configs.splice(Math.min(index, state.configs.length), 0, removed);
+    if (removedEdits) state.profileEdits[id] = removedEdits;
+    if (wasActive) state.activeProfile = id;
+    saveConfigs();
+    saveState();
+    renderProfiles();
+    renderProfileEdits();
+    renderCV();
+  });
 }
 
 function buildBackup() {
-  return { app: "cv-modulaire", version: 1, state: fullState(), configs: state.configs };
+  return { app: "cv-modulaire", version: BACKUP_VERSION, state: fullState(), configs: state.configs };
 }
 
 function exportBackup() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(buildBackup())], { type: "application/json" }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ ...buildBackup(), exportedAt: new Date().toISOString() })], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = "cv-modulaire-sauvegarde.json";
@@ -646,6 +695,8 @@ function emptyProgress() {
 
 function applyBackup(backup) {
   if (!backup || backup.app !== "cv-modulaire") return false;
+  // Une sauvegarde plus récente que l'application peut contenir des champs inconnus : on refuse plutôt que d'en perdre.
+  if (typeof backup.version === "number" && backup.version > BACKUP_VERSION) return false;
   // La photo importée n'est remplacée que si la sauvegarde est valide (elle peut ne pas en contenir).
   const previousPhoto = state.photo;
   state.photo = null;

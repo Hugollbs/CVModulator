@@ -516,6 +516,26 @@ test("sans profil actif, le nom du PDF porte « Perso »", () => {
   same(pdfFileName(), "CV_Hugo_Le_Labousse_Perso_FR");
 });
 
+// --- Sauvegarde versionnée ---
+test("la sauvegarde exportée porte le numéro de version courant", () => {
+  resetApp(fakeStorage());
+  same(buildBackup().version, BACKUP_VERSION);
+});
+
+test("une sauvegarde d'une version plus récente est refusée sans rien modifier", () => {
+  resetApp(fakeStorage());
+  state.checked = new Set(["summary"]);
+  assert(!applyBackup({ app: "cv-modulaire", version: BACKUP_VERSION + 1, state: { lang: "fr", checked: [] }, configs: [] }));
+  same([...state.checked], ["summary"]);
+});
+
+test("une ancienne sauvegarde (version 1, sans textes par profil) s'importe toujours", () => {
+  resetApp(fakeStorage());
+  assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: ["summary"] }, configs: [] }));
+  same(Object.keys(state.profileEdits).length, 0);
+  same(state.activeProfile, "");
+});
+
 // --- Exécution ---
 function runTests() {
   return tests.map(({ name, fn }) => {
