@@ -564,6 +564,56 @@ test("checkPhone : formats français, +33 en anglais, erreurs courantes", () => 
   same(checkPhone("+44 20 7946 0958", "en"), null);
 });
 
+// --- Mode offre ---
+const SAMPLE_OFFER = "Stage en intelligence artificielle : machine learning, réseaux de neurones, Python. Python et données, vision par ordinateur. Python exigé.";
+
+test("extractKeywords ramène les synonymes à un mot et ignore les mots vides", () => {
+  const words = extractKeywords(SAMPLE_OFFER).map((k) => k.word);
+  assert(words.includes("ai") && words.includes("ml") && words.includes("neural") && words.includes("vision"), "synonymes : " + words);
+  assert(!words.includes("en") && !words.includes("stage"), "mots vides ignorés");
+  same(words[0], "python", "le mot le plus fréquent vient en premier");
+});
+
+test("extractKeywords sur un texte vide renvoie une liste vide", () => {
+  same(extractKeywords(""), []);
+  same(extractKeywords("le la les de"), []);
+});
+
+test("scoreBlocks classe les blocs et ne propose pas ceux à 0", () => {
+  const keywords = extractKeywords(SAMPLE_OFFER);
+  const blocks = [
+    { id: "a", kind: "project", label: "Classifieur", text: "Réseau de neurones en Python pour la vision par ordinateur", ids: ["a"] },
+    { id: "b", kind: "project", label: "Site", text: "Site vitrine HTML CSS pour un club de musique", ids: ["b"] },
+  ];
+  const scored = scoreBlocks(blocks, keywords);
+  same(scored[0].id, "a");
+  assert(scored[0].score > scored[1].score);
+  assert(scored[0].suggested && !scored[1].suggested);
+});
+
+test("scoreBlocks limite le nombre de blocs proposés par type", () => {
+  const keywords = extractKeywords("Python Python Python");
+  const blocks = Array.from({ length: 6 }, (_, i) => ({ id: "p" + i, kind: "project", label: "P", text: "Python", ids: ["p" + i] }));
+  same(scoreBlocks(blocks, keywords).filter((b) => b.suggested).length, SUGGEST_LIMITS.project);
+});
+
+test("applyOfferSelection ne change que les blocs notés", () => {
+  resetApp(fakeStorage());
+  const blocks = offerBlocks();
+  const before = new Set(state.checked);
+  applyOfferSelection(blocks, new Set([blocks[0].id]));
+  assert(state.checked.has(CV.summary.id) && state.checked.has(CV.education[0].id), "présentation et études intactes");
+  assert(state.checked.has(blocks[0].id), "le bloc choisi est coché");
+  assert(!state.checked.has(blocks[1].id), "un bloc non choisi est décoché");
+  assert(before.size > state.checked.size);
+});
+
+test("buildPrompt contient l'annonce, les id des blocs et l'interdiction d'inventer", () => {
+  const prompt = buildPrompt("Offre X", [{ id: "exp-1", kind: "exp", text: "Mon expérience" }], "fr");
+  assert(prompt.includes("Offre X") && prompt.includes("[exp-1]") && prompt.includes("n'invente"));
+  assert(buildPrompt("Offer", [], "en").includes("do not invent"));
+});
+
 // --- Exécution ---
 function runTests() {
   return tests.map(({ name, fn }) => {
