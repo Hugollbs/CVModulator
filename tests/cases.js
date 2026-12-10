@@ -536,6 +536,34 @@ test("une ancienne sauvegarde (version 1, sans textes par profil) s'importe touj
   same(state.activeProfile, "");
 });
 
+// --- Contrôle qualité ---
+test("findHollowWords repère les mots creux sans tenir compte des accents ni de la casse", () => {
+  same(findHollowWords("Étudiant PASSIONNÉ et motivée", "fr"), ["passionne", "motivee"]);
+  same(findHollowWords("Passionate and motivated", "en"), ["passionate", "motivated"]);
+  same(findHollowWords("Projet de motivation et de passion", "fr"), [], "les mots proches ne comptent pas");
+  same(findHollowWords("", "fr"), []);
+});
+
+test("findDuplicates signale deux blocs proches de sections différentes seulement", () => {
+  const text = "Développement du logiciel de pointage de la mairie avec Python et SQLite";
+  const near = "Logiciel de pointage pour la mairie développé avec Python et SQLite";
+  same(findDuplicates([{ section: "Expérience", text }, { section: "Projets", text: near }]).length, 1);
+  same(findDuplicates([{ section: "Expérience", text }, { section: "Expérience", text: near }]).length, 0, "même section : ignoré");
+  same(findDuplicates([{ section: "A", text }, { section: "B", text: "Tutorat de mathématiques pour des lycéens en difficulté" }]).length, 0);
+  same(findDuplicates([{ section: "A", text: "Python SQL" }, { section: "B", text: "Python SQL" }]).length, 0, "texte trop court");
+});
+
+test("checkPhone : formats français, +33 en anglais, erreurs courantes", () => {
+  same(checkPhone("06 12 34 56 78", "fr"), null);
+  same(checkPhone("+33 6 12 34 56 78", "fr"), null);
+  same(checkPhone("+33 6 12 34 56 78", "en"), null);
+  same(checkPhone("06 12 34 56 78", "en"), "needInternational");
+  same(checkPhone("+33 06 12 34 56 78", "en"), "zeroAfterPrefix");
+  same(checkPhone("12345", "fr"), "invalid");
+  same(checkPhone("", "fr"), "empty");
+  same(checkPhone("+44 20 7946 0958", "en"), null);
+});
+
 // --- Exécution ---
 function runTests() {
   return tests.map(({ name, fn }) => {

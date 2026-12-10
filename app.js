@@ -427,6 +427,7 @@ function setupEditing() {
     }
     node.classList.toggle("edit-profile", hasProfileEdit(key));
     saveStateSoon();
+    updateQualitySoon();
   });
 
   // Fermeture de l'onglet en pleine édition : on écrit ce qui est en attente.
@@ -1460,6 +1461,7 @@ function renderToolbar() {
   setText("backup-export", UI_TEXT.backupExport[lang]);
   setText("backup-import", UI_TEXT.backupImport[lang]);
   setText("backup-note", UI_TEXT.backupNote[lang]);
+  setText("label-quality", UI_TEXT.qualityLabel[lang]);
   setText("label-edit", UI_TEXT.editLabel[lang]);
   setText("edit-hint", UI_TEXT.editHint[lang]);
   setText("reset-texts", UI_TEXT.resetTexts[lang]);
@@ -1643,6 +1645,94 @@ function renderCV() {
   renderLists(cv, CV.lists.map((l) => l.id).filter((id) => id !== "tech"));
   renderExtra(cv);
   fitOnePage(cv);
+  updateQuality();
+}
+
+// --- Contrôle qualité en direct (les règles pures sont dans quality.js ; ici on mesure et on affiche) ---
+const FALLBACK_LINE_HEIGHT_PX = 14;
+const QUALITY_DELAY_MS = 400;
+let qualityTimer = null;
+function updateQualitySoon() {
+  clearTimeout(qualityTimer);
+  qualityTimer = setTimeout(updateQuality, QUALITY_DELAY_MS);
+}
+
+// Hauteur d'une ligne de texte du CV, en px (non zoomée, comme scrollHeight).
+function lineHeightPx(cv) {
+  const sample = cv.querySelector("li") || cv;
+  const value = parseFloat(getComputedStyle(sample).lineHeight);
+  return Number.isFinite(value) ? value : FALLBACK_LINE_HEIGHT_PX;
+}
+
+// Nombre de lignes libres sur la page (négatif si le contenu dépasse). Même mesure que fitOnePage, au zoom actuel.
+function linesLeft(cv) {
+  const fit = state.onePage ? Number(cv.style.getPropertyValue("--fit")) || 1 : 1;
+  const limit = document.getElementById("a4-probe").getBoundingClientRect().height - FIT_MARGIN_PX;
+  const previousMin = cv.style.minHeight;
+  cv.style.minHeight = "0";
+  const free = limit / fit - cv.scrollHeight;
+  cv.style.minHeight = previousMin;
+  return Math.floor(free / lineHeightPx(cv));
+}
+
+// Puces et lignes de liste qui font plus de MAX_BULLET_LINES lignes (une boîte en ligne a un rectangle par ligne).
+function tooLongBullets(cv) {
+  cv.querySelectorAll(".too-long").forEach((node) => node.classList.remove("too-long"));
+  const found = [...cv.querySelectorAll(".entry li .edit, .sub li .edit")].filter((node) => node.getClientRects().length > MAX_BULLET_LINES);
+  found.forEach((node) => node.classList.add("too-long"));
+  return found.map((node) => ({ text: node.textContent, lines: node.getClientRects().length }));
+}
+
+// Textes comparés pour les doublons : lignes « feuilles » (sans sous-liste), détails de formation et présentation.
+function duplicateBlocks(cv) {
+  const blocks = [];
+  const summary = cv.querySelector(".summary");
+  if (summary) blocks.push({ section: "summary", text: summary.textContent });
+  cv.querySelectorAll(".cv-section").forEach((section) => {
+    const name = section.querySelector("h2").textContent;
+    section.querySelectorAll("li, .detail").forEach((node) => {
+      if (!node.querySelector("li")) blocks.push({ section: name, text: node.textContent });
+    });
+  });
+  return blocks;
+}
+
+function computeQuality() {
+  const cv = document.getElementById("cv");
+  const lang = state.lang;
+  const alerts = [];
+  const lines = linesLeft(cv);
+  const bullets = tooLongBullets(cv);
+  bullets.forEach((b) => alerts.push(UI_TEXT.qBullet[lang].replace("{n}", String(b.lines)).replace("{text}", shortLabel(b.text, 60))));
+  const hollow = new Set();
+  cv.querySelectorAll(".edit").forEach((node) => findHollowWords(node.textContent, lang).forEach((w) => hollow.add(w)));
+  if (hollow.size > 0) alerts.push(UI_TEXT.qHollow[lang].replace("{words}", [...hollow].join(", ")));
+  findDuplicates(duplicateBlocks(cv)).forEach(({ a, b }) => {
+    alerts.push(UI_TEXT.qDuplicate[lang].replace("{a}", shortLabel(a.text, 45)).replace("{b}", shortLabel(b.text, 45)));
+  });
+  if (state.contact.phone) {
+    const problem = checkPhone(state.identity.phone || CV.contact.phone, lang);
+    if (problem) alerts.push(UI_TEXT.qPhone[problem][lang]);
+  }
+  return { lines, alerts };
+}
+
+function updateQuality() {
+  clearTimeout(qualityTimer);
+  qualityTimer = null;
+  if (typeof document === "undefined") return;
+  const box = document.getElementById("quality");
+  if (!box) return;
+  const { lines, alerts } = computeQuality();
+  const counter = lines >= 0 ? UI_TEXT.qLinesLeft[state.lang].replace("{n}", String(lines)) : UI_TEXT.qLinesOver[state.lang].replace("{n}", String(-lines));
+  box.replaceChildren(el("p", lines >= 0 ? "quality-ok" : "error", counter));
+  if (alerts.length === 0) {
+    box.appendChild(el("p", "hint", UI_TEXT.qNone[state.lang]));
+    return;
+  }
+  const list = el("ul", "quality-list");
+  alerts.forEach((text) => list.appendChild(el("li", "", text)));
+  box.appendChild(list);
 }
 
 // Réduit le CV (zoom) jusqu'à ce qu'il tienne sur un A4. La largeur est agrandie d'autant
@@ -1720,7 +1810,10 @@ function init() {
     renderCV();
     renderProfileEdits();
     // Les polices web arrivent après le premier rendu et changent la hauteur du CV : on remesure.
-    const refit = () => fitOnePage(document.getElementById("cv"));
+    const refit = () => {
+      fitOnePage(document.getElementById("cv"));
+      updateQuality();
+    };
     if (document.fonts) document.fonts.ready.then(refit);
     window.addEventListener("beforeprint", () => {
       refit();
