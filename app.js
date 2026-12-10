@@ -31,6 +31,7 @@ const CROP_KEY_STEP = 0.03; // part de la zone déplacée à chaque flèche du c
 const CONFIGS_KEY = "cv-modulaire-configs-v1";
 // edits[langue][clé] = texte modifié ; la clé identifie un texte du CV (ex. "exp-dsin:title").
 const DEFAULT_LEVEL = "B2";
+const PDF_NO_PROFILE = "Perso";
 // Profil « Vide » ajouté aux profils des données, sans modifier l'objet PROFILES.
 const ALL_PROFILES = { ...PROFILES, empty: { label: { fr: "Vide", en: "Empty" }, ids: [] } };
 
@@ -771,6 +772,26 @@ function group(title) {
 }
 
 // --- Ajout et suppression d'éléments par l'utilisateur ---
+// Morceau de nom de fichier : sans accents ni caractères spéciaux, mots séparés par « _ ».
+function fileSlug(text) {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^A-Za-z0-9]+/).filter(Boolean).join("_");
+}
+const capitalize = (word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+
+// Nom du profil actif (prédéfini ou créé), ou « Perso » si aucun n'est actif.
+function activeProfileName() {
+  const id = state.activeProfile;
+  if (id.startsWith("p:") && Object.hasOwn(ALL_PROFILES, id.slice(2))) return t(ALL_PROFILES[id.slice(2)].label);
+  if (id.startsWith("c:")) return id.slice(2);
+  return PDF_NO_PROFILE;
+}
+
+// Les navigateurs proposent le titre de la page comme nom du PDF : on le règle juste avant l'impression.
+function pdfFileName() {
+  const person = fileSlug(state.identity.name || CV.name).split("_").map(capitalize).join("_");
+  return ["CV", person, fileSlug(activeProfileName()) || PDF_NO_PROFILE, state.lang.toUpperCase()].join("_");
+}
+
 function pageTitle() {
   const lang = state.lang;
   return SEPARATORS.pageTitle[lang] + (state.identity.name || CV.name) + SEPARATORS.pageTitleLang[lang] + lang.toUpperCase();
@@ -1650,7 +1671,11 @@ function init() {
     // Les polices web arrivent après le premier rendu et changent la hauteur du CV : on remesure.
     const refit = () => fitOnePage(document.getElementById("cv"));
     if (document.fonts) document.fonts.ready.then(refit);
-    window.addEventListener("beforeprint", refit);
+    window.addEventListener("beforeprint", () => {
+      refit();
+      document.title = pdfFileName();
+    });
+    window.addEventListener("afterprint", () => { document.title = pageTitle(); });
   } catch (err) {
     console.error("Démarrage impossible :", err);
     showFatal("Erreur : l'application n'a pas pu s'afficher (" + err.message + "). / The app could not be displayed.");
