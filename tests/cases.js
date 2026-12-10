@@ -500,6 +500,22 @@ test("validProfileEdits ignore les identifiants invalides et __proto__", () => {
   same(Object.keys(valid["p:all"].fr), ["summary"]);
 });
 
+// --- Export PDF ---
+test("le nom du PDF suit CV_<Prénom_Nom>_<profil>_<LANGUE>, sans accents ni espaces", () => {
+  resetApp(fakeStorage());
+  state.identity.name = "HUGO LE LABOUSSÉ";
+  state.activeProfile = configProfileId("Stage IA été");
+  state.lang = "en";
+  same(pdfFileName(), "CV_Hugo_Le_Laboussé".normalize("NFD").replace(/[\u0300-\u036f]/g, "") + "_Stage_IA_ete_EN");
+});
+
+test("sans profil actif, le nom du PDF porte « Perso »", () => {
+  resetApp(fakeStorage());
+  state.activeProfile = "";
+  state.identity.name = "Hugo Le Labousse";
+  same(pdfFileName(), "CV_Hugo_Le_Labousse_Perso_FR");
+});
+
 // --- Exécution ---
 function runTests() {
   return tests.map(({ name, fn }) => {

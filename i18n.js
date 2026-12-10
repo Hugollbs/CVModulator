@@ -8,8 +8,8 @@ const UI_TEXT = {
   content: { fr: "Contenu du CV", en: "CV content" },
   export: { fr: "Exporter en PDF", en: "Export as PDF" },
   hint: {
-    fr: "Dans la fenêtre d'impression, choisis « Enregistrer au format PDF » et désactive les en-têtes/pieds de page.",
-    en: "In the print dialog, choose “Save as PDF” and turn off headers and footers.",
+    fr: "Dans la fenêtre d'impression, choisis « Enregistrer au format PDF » et désactive les en-têtes/pieds de page. Le nom du fichier est proposé automatiquement (CV_Prénom_Nom_profil_langue).",
+    en: "In the print dialog, choose “Save as PDF” and turn off headers and footers. The file name is suggested automatically (CV_First_Last_profile_language).",
   },
   contactLabel: { fr: "Coordonnées", en: "Contact details" },
   contactFields: {

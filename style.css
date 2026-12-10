@@ -145,7 +145,13 @@ body {
 /* ---------- Export PDF : seul le CV est imprimé, en A4 ---------- */
 @page { size: A4; margin: 0; }
 
+/* Sans « tenir sur une page », le CV peut couvrir plusieurs pages : on utilise une page nommée pour que chaque page
+   ait ses marges (le padding du .page ne se répète pas sur la 2e page). */
+@page multi { size: A4; margin: 13mm 0; }
+
 @media print {
+  .page:not(.one-page) { page: multi; padding-top: 0; padding-bottom: 0; }
+  .cv-section h2 { break-after: avoid; }
   body { display: block; background: #fff; }
   .sidebar { display: none; }
   .preview { padding: 0; background: #fff; display: block; }
