@@ -426,6 +426,7 @@ function setupEditing() {
       writableLayer()[key] = text;
     }
     node.classList.toggle("edit-profile", hasProfileEdit(key));
+    renderProfileEdits();
     saveStateSoon();
     updateQualitySoon();
   });
