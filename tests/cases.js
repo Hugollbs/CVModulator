@@ -42,6 +42,7 @@ function resetApp(storage) {
   state.identity = { name: "", address: "", phone: "", email: "" };
   state.github = "";
   state.edits = validEdits(null);
+  state.profileEdits = Object.create(null);
   state.levels = defaultLevels();
   state.hidden = new Set();
   state.hiddenProfiles = new Set();
@@ -447,6 +448,56 @@ test("importer une sauvegarde remet les profils et photos masqués à zéro", ()
   hideProfile("all");
   assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: [] }, configs: [] }));
   same(state.hiddenProfiles.size, 0);
+});
+
+// --- Textes par profil ---
+test("un texte modifié dans un profil n'apparaît pas dans un autre", () => {
+  resetApp(fakeStorage());
+  applyProfile("all");
+  writableLayer()["summary"] = "Version profil A";
+  same(shownText("summary", "origine"), "Version profil A");
+  applyProfile("empty");
+  same(shownText("summary", "origine"), "origine", "l'autre profil doit retrouver le texte d'origine");
+  assert(!hasProfileEdit("summary"));
+});
+
+test("sans surcharge, le profil reprend le texte global modifié puis l'original", () => {
+  resetApp(fakeStorage());
+  state.edits.fr["summary"] = "Global";
+  applyProfile("all");
+  same(shownText("summary", "origine"), "Global");
+  writableLayer()["summary"] = "Profil";
+  same(shownText("summary", "origine"), "Profil");
+  dropProfileEdit(state.activeProfile, "fr", "summary");
+  same(shownText("summary", "origine"), "Global", "réinitialiser le bloc revient au repli");
+  same(Object.keys(state.profileEdits).length, 0, "un jeu vide ne doit pas rester");
+});
+
+test("sans profil actif, on écrit dans les textes globaux", () => {
+  resetApp(fakeStorage());
+  state.activeProfile = "";
+  writableLayer()["summary"] = "Global";
+  same(state.edits.fr["summary"], "Global");
+  same(Object.keys(state.profileEdits).length, 0);
+});
+
+test("les textes par profil survivent à une sauvegarde puis un rechargement", () => {
+  const storage = fakeStorage();
+  resetApp(storage);
+  applyProfile("all");
+  writableLayer()["summary"] = "Profil A";
+  saveState();
+  resetApp(storage);
+  loadState();
+  same(state.activeProfile, "p:all");
+  same(shownText("summary", "origine"), "Profil A");
+});
+
+test("validProfileEdits ignore les identifiants invalides et __proto__", () => {
+  const raw = JSON.parse('{"__proto__":{"fr":{"summary":"x"}},"zzz":{"fr":{"summary":"x"}},"p:all":{"fr":{"summary":"ok","inconnu:x":"non"},"en":{}}}');
+  const valid = validProfileEdits(raw, ctx());
+  same(Object.keys(valid), ["p:all"]);
+  same(Object.keys(valid["p:all"].fr), ["summary"]);
 });
 
 // --- Exécution ---
