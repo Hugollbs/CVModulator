@@ -6,12 +6,13 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CV modulaire</title>
-  <link rel="stylesheet" href="style.css?v=20261124f">
+  <link rel="stylesheet" href="style.css?v=20261210a">
 </head>
 <body>
   <aside class="sidebar">
     <h1 class="brand">CV modulaire</h1>
     <p class="hint" id="notice" role="status" aria-live="polite"></p>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
     <div class="block">
       <p class="label" id="label-language"></p>
@@ -47,8 +48,26 @@
     <details class="block fold">
       <summary class="label" id="label-edit"></summary>
       <p class="hint" id="edit-hint"></p>
+      <div id="profile-edits"></div>
       <button type="button" class="chip" id="reset-texts"></button>
     </details>
+
+    <details class="block fold">
+      <summary class="label" id="label-offer"></summary>
+      <p class="hint" id="offer-hint"></p>
+      <textarea id="offer-text" class="text-input" rows="6" autocomplete="off"></textarea>
+      <div class="options">
+        <button type="button" class="chip" id="offer-analyze"></button>
+        <button type="button" class="chip" id="offer-prompt-btn"></button>
+      </div>
+      <div id="offer-results"></div>
+      <textarea id="offer-prompt" class="text-input" rows="8" readonly hidden></textarea>
+    </details>
+
+    <div class="block">
+      <p class="label" id="label-quality"></p>
+      <div id="quality"></div>
+    </div>
 
     <div id="controls"></div>
 
@@ -64,9 +83,11 @@
     <article id="cv" class="page"></article>
   </main>
 
-  <script src="data.js?v=20261124f"></script>
-  <script src="i18n.js?v=20261124f"></script>
-  <script src="validate.js?v=20261124f"></script>
-  <script src="app.js?v=20261124f"></script>
+  <script src="data.js?v=20261210a"></script>
+  <script src="i18n.js?v=20261210a"></script>
+  <script src="validate.js?v=20261210a"></script>
+  <script src="quality.js?v=20261210a"></script>
+  <script src="offer.js?v=20261210a"></script>
+  <script src="app.js?v=20261210a"></script>
 </body>
 </html>
