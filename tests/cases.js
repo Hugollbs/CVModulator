@@ -42,6 +42,7 @@ function resetApp(storage) {
   state.identity = { name: "", address: "", phone: "", email: "" };
   state.github = "";
   state.edits = validEdits(null);
+  state.profileEdits = Object.create(null);
   state.levels = defaultLevels();
   state.hidden = new Set();
   state.hiddenProfiles = new Set();
@@ -447,6 +448,170 @@ test("importer une sauvegarde remet les profils et photos masqués à zéro", ()
   hideProfile("all");
   assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: [] }, configs: [] }));
   same(state.hiddenProfiles.size, 0);
+});
+
+// --- Textes par profil ---
+test("un texte modifié dans un profil n'apparaît pas dans un autre", () => {
+  resetApp(fakeStorage());
+  applyProfile("all");
+  writableLayer()["summary"] = "Version profil A";
+  same(shownText("summary", "origine"), "Version profil A");
+  applyProfile("empty");
+  same(shownText("summary", "origine"), "origine", "l'autre profil doit retrouver le texte d'origine");
+  assert(!hasProfileEdit("summary"));
+});
+
+test("sans surcharge, le profil reprend le texte global modifié puis l'original", () => {
+  resetApp(fakeStorage());
+  state.edits.fr["summary"] = "Global";
+  applyProfile("all");
+  same(shownText("summary", "origine"), "Global");
+  writableLayer()["summary"] = "Profil";
+  same(shownText("summary", "origine"), "Profil");
+  dropProfileEdit(state.activeProfile, "fr", "summary");
+  same(shownText("summary", "origine"), "Global", "réinitialiser le bloc revient au repli");
+  same(Object.keys(state.profileEdits).length, 0, "un jeu vide ne doit pas rester");
+});
+
+test("sans profil actif, on écrit dans les textes globaux", () => {
+  resetApp(fakeStorage());
+  state.activeProfile = "";
+  writableLayer()["summary"] = "Global";
+  same(state.edits.fr["summary"], "Global");
+  same(Object.keys(state.profileEdits).length, 0);
+});
+
+test("les textes par profil survivent à une sauvegarde puis un rechargement", () => {
+  const storage = fakeStorage();
+  resetApp(storage);
+  applyProfile("all");
+  writableLayer()["summary"] = "Profil A";
+  saveState();
+  resetApp(storage);
+  loadState();
+  same(state.activeProfile, "p:all");
+  same(shownText("summary", "origine"), "Profil A");
+});
+
+test("validProfileEdits ignore les identifiants invalides et __proto__", () => {
+  const raw = JSON.parse('{"__proto__":{"fr":{"summary":"x"}},"zzz":{"fr":{"summary":"x"}},"p:all":{"fr":{"summary":"ok","inconnu:x":"non"},"en":{}}}');
+  const valid = validProfileEdits(raw, ctx());
+  same(Object.keys(valid), ["p:all"]);
+  same(Object.keys(valid["p:all"].fr), ["summary"]);
+});
+
+// --- Export PDF ---
+test("le nom du PDF suit CV_<Prénom_Nom>_<profil>_<LANGUE>, sans accents ni espaces", () => {
+  resetApp(fakeStorage());
+  state.identity.name = "CAMILLE MARTÍN";
+  state.activeProfile = configProfileId("Stage IA été");
+  state.lang = "en";
+  same(pdfFileName(), "CV_Camille_Martín".normalize("NFD").replace(/[\u0300-\u036f]/g, "") + "_Stage_IA_ete_EN");
+});
+
+test("sans profil actif, le nom du PDF porte « Perso »", () => {
+  resetApp(fakeStorage());
+  state.activeProfile = "";
+  state.identity.name = "Camille Martin";
+  same(pdfFileName(), "CV_Camille_Martin_Perso_FR");
+});
+
+// --- Sauvegarde versionnée ---
+test("la sauvegarde exportée porte le numéro de version courant", () => {
+  resetApp(fakeStorage());
+  same(buildBackup().version, BACKUP_VERSION);
+});
+
+test("une sauvegarde d'une version plus récente est refusée sans rien modifier", () => {
+  resetApp(fakeStorage());
+  state.checked = new Set(["summary"]);
+  assert(!applyBackup({ app: "cv-modulaire", version: BACKUP_VERSION + 1, state: { lang: "fr", checked: [] }, configs: [] }));
+  same([...state.checked], ["summary"]);
+});
+
+test("une ancienne sauvegarde (version 1, sans textes par profil) s'importe toujours", () => {
+  resetApp(fakeStorage());
+  assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: ["summary"] }, configs: [] }));
+  same(Object.keys(state.profileEdits).length, 0);
+  same(state.activeProfile, "");
+});
+
+// --- Contrôle qualité ---
+test("findHollowWords repère les mots creux sans tenir compte des accents ni de la casse", () => {
+  same(findHollowWords("Étudiant PASSIONNÉ et motivée", "fr"), ["passionne", "motivee"]);
+  same(findHollowWords("Passionate and motivated", "en"), ["passionate", "motivated"]);
+  same(findHollowWords("Projet de motivation et de passion", "fr"), [], "les mots proches ne comptent pas");
+  same(findHollowWords("", "fr"), []);
+});
+
+test("findDuplicates signale deux blocs proches de sections différentes seulement", () => {
+  const text = "Développement du logiciel de pointage de la mairie avec Python et SQLite";
+  const near = "Logiciel de pointage pour la mairie développé avec Python et SQLite";
+  same(findDuplicates([{ section: "Expérience", text }, { section: "Projets", text: near }]).length, 1);
+  same(findDuplicates([{ section: "Expérience", text }, { section: "Expérience", text: near }]).length, 0, "même section : ignoré");
+  same(findDuplicates([{ section: "A", text }, { section: "B", text: "Tutorat de mathématiques pour des lycéens en difficulté" }]).length, 0);
+  same(findDuplicates([{ section: "A", text: "Python SQL" }, { section: "B", text: "Python SQL" }]).length, 0, "texte trop court");
+});
+
+test("checkPhone : formats français, +33 en anglais, erreurs courantes", () => {
+  same(checkPhone("06 12 34 56 78", "fr"), null);
+  same(checkPhone("+33 6 12 34 56 78", "fr"), null);
+  same(checkPhone("+33 6 12 34 56 78", "en"), null);
+  same(checkPhone("06 12 34 56 78", "en"), "needInternational");
+  same(checkPhone("+33 06 12 34 56 78", "en"), "zeroAfterPrefix");
+  same(checkPhone("12345", "fr"), "invalid");
+  same(checkPhone("", "fr"), "empty");
+  same(checkPhone("+44 20 7946 0958", "en"), null);
+});
+
+// --- Mode offre ---
+const SAMPLE_OFFER = "Stage en intelligence artificielle : machine learning, réseaux de neurones, Python. Python et données, vision par ordinateur. Python exigé.";
+
+test("extractKeywords ramène les synonymes à un mot et ignore les mots vides", () => {
+  const words = extractKeywords(SAMPLE_OFFER).map((k) => k.word);
+  assert(words.includes("ai") && words.includes("ml") && words.includes("neural") && words.includes("vision"), "synonymes : " + words);
+  assert(!words.includes("en") && !words.includes("stage"), "mots vides ignorés");
+  same(words[0], "python", "le mot le plus fréquent vient en premier");
+});
+
+test("extractKeywords sur un texte vide renvoie une liste vide", () => {
+  same(extractKeywords(""), []);
+  same(extractKeywords("le la les de"), []);
+});
+
+test("scoreBlocks classe les blocs et ne propose pas ceux à 0", () => {
+  const keywords = extractKeywords(SAMPLE_OFFER);
+  const blocks = [
+    { id: "a", kind: "project", label: "Classifieur", text: "Réseau de neurones en Python pour la vision par ordinateur", ids: ["a"] },
+    { id: "b", kind: "project", label: "Site", text: "Site vitrine HTML CSS pour un club de musique", ids: ["b"] },
+  ];
+  const scored = scoreBlocks(blocks, keywords);
+  same(scored[0].id, "a");
+  assert(scored[0].score > scored[1].score);
+  assert(scored[0].suggested && !scored[1].suggested);
+});
+
+test("scoreBlocks limite le nombre de blocs proposés par type", () => {
+  const keywords = extractKeywords("Python Python Python");
+  const blocks = Array.from({ length: 6 }, (_, i) => ({ id: "p" + i, kind: "project", label: "P", text: "Python", ids: ["p" + i] }));
+  same(scoreBlocks(blocks, keywords).filter((b) => b.suggested).length, SUGGEST_LIMITS.project);
+});
+
+test("applyOfferSelection ne change que les blocs notés", () => {
+  resetApp(fakeStorage());
+  const blocks = offerBlocks();
+  const before = new Set(state.checked);
+  applyOfferSelection(blocks, new Set([blocks[0].id]));
+  assert(state.checked.has(CV.summary.id) && state.checked.has(CV.education[0].id), "présentation et études intactes");
+  assert(state.checked.has(blocks[0].id), "le bloc choisi est coché");
+  assert(!state.checked.has(blocks[1].id), "un bloc non choisi est décoché");
+  assert(before.size > state.checked.size);
+});
+
+test("buildPrompt contient l'annonce, les id des blocs et l'interdiction d'inventer", () => {
+  const prompt = buildPrompt("Offre X", [{ id: "exp-1", kind: "exp", text: "Mon expérience" }], "fr");
+  assert(prompt.includes("Offre X") && prompt.includes("[exp-1]") && prompt.includes("n'invente"));
+  assert(buildPrompt("Offer", [], "en").includes("do not invent"));
 });
 
 // --- Exécution ---

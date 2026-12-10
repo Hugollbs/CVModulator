@@ -31,6 +31,10 @@ const CROP_KEY_STEP = 0.03; // part de la zone déplacée à chaque flèche du c
 const CONFIGS_KEY = "cv-modulaire-configs-v1";
 // edits[langue][clé] = texte modifié ; la clé identifie un texte du CV (ex. "exp-dsin:title").
 const DEFAULT_LEVEL = "B2";
+const PDF_NO_PROFILE = "Perso";
+const UNDO_DELAY_MS = 5000;
+// Version du format de sauvegarde JSON : 1 = avant les textes par profil, 2 = avec profileEdits/activeProfile.
+const BACKUP_VERSION = 2;
 // Profil « Vide » ajouté aux profils des données, sans modifier l'objet PROFILES.
 const ALL_PROFILES = { ...PROFILES, empty: { label: { fr: "Vide", en: "Empty" }, ids: [] } };
 
@@ -48,18 +52,18 @@ function dataContext() {
 
 const BASE = { summary: CV.summary, experience: CV.experience, education: CV.education, lists: CV.lists, languages: CV.languages };
 
-const state = { custom: [], identity: { name: "", address: "", phone: "", email: "" }, contact: { address: true, phone: true, email: true, github: true }, github: "", configs: [], blocked: new Set(), saveFailed: false, lang: "fr", checked: new Set(), hidden: new Set(), hiddenProfiles: new Set(), hiddenPhotos: new Set(), levels: {}, showPhoto: true, onePage: false, showSubtitle: true, titleColor: DEFAULT_TITLE_COLOR, photo: null, photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "", summaryChoice: CV.summary.variants[0].id, edits: { fr: {}, en: {} } };
+const state = { custom: [], identity: { name: "", address: "", phone: "", email: "" }, contact: { address: true, phone: true, email: true, github: true }, github: "", configs: [], blocked: new Set(), saveFailed: false, lang: "fr", checked: new Set(), hidden: new Set(), hiddenProfiles: new Set(), hiddenPhotos: new Set(), levels: {}, showPhoto: true, onePage: false, showSubtitle: true, titleColor: DEFAULT_TITLE_COLOR, photo: null, photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "", summaryChoice: CV.summary.variants[0].id, edits: { fr: {}, en: {} }, activeProfile: "", profileEdits: Object.create(null) };
 
 // --- Sauvegarde locale (facultative : le CV marche sans) ---
 // Tout ce qui constitue la progression (sélection + textes + photo importée).
 function fullState() {
-  return { lang: state.lang, checked: [...state.checked], hidden: [...state.hidden], levels: state.levels, showPhoto: state.showPhoto, onePage: state.onePage, showSubtitle: state.showSubtitle, titleColor: state.titleColor, photo: state.photo, photoChoice: state.photoChoice, summaryChoice: state.summaryChoice, contact: state.contact, github: state.github, edits: state.edits, custom: state.custom, identity: state.identity, hiddenProfiles: [...state.hiddenProfiles], hiddenPhotos: [...state.hiddenPhotos] };
+  return { lang: state.lang, checked: [...state.checked], hidden: [...state.hidden], levels: state.levels, showPhoto: state.showPhoto, onePage: state.onePage, showSubtitle: state.showSubtitle, titleColor: state.titleColor, photo: state.photo, photoChoice: state.photoChoice, summaryChoice: state.summaryChoice, contact: state.contact, github: state.github, edits: state.edits, activeProfile: state.activeProfile, profileEdits: state.profileEdits, custom: state.custom, identity: state.identity, hiddenProfiles: [...state.hiddenProfiles], hiddenPhotos: [...state.hiddenPhotos] };
 }
 
 // Ce que garde une configuration : la sélection, plus le contenu des éléments ajoutés cochés
 // (pour pouvoir les retrouver s'ils ont été supprimés depuis). Textes modifiés, identité, photo et masquages restent globaux.
 function snapshot() {
-  const { photo, edits, custom, identity, hiddenProfiles, hiddenPhotos, ...selection } = fullState();
+  const { photo, edits, activeProfile, profileEdits, custom, identity, hiddenProfiles, hiddenPhotos, ...selection } = fullState();
   return { ...selection, levels: { ...selection.levels }, contact: { ...selection.contact }, customItems: custom.map((c) => ({ ...c })), customPhoto: Boolean(photo) };
 }
 
@@ -231,6 +235,8 @@ function applySaved(saved) {
   if (saved.identity !== undefined) state.identity = validIdentity(saved.identity);
   state.levels = { ...defaultLevels(), ...validLevels(saved.levels, dataContext()) };
   if (saved.edits !== undefined) state.edits = validEdits(saved.edits, dataContext());
+  if (saved.profileEdits !== undefined) state.profileEdits = validProfileEdits(saved.profileEdits, dataContext());
+  if (saved.activeProfile !== undefined) state.activeProfile = validProfileId(saved.activeProfile);
   if (typeof saved.showPhoto === "boolean") state.showPhoto = saved.showPhoto;
   if (typeof saved.onePage === "boolean") state.onePage = saved.onePage;
   if (typeof saved.showSubtitle === "boolean") state.showSubtitle = saved.showSubtitle;
@@ -263,6 +269,7 @@ function loadPhoto() {
 function loadState() {
   state.levels = defaultLevels();
   state.edits = validEdits(null);
+  state.profileEdits = Object.create(null);
   const saved = readKey(STORAGE_KEY);
   const restored = applySaved(saved);
   if (saved !== null && !restored && !backupRaw(STORAGE_KEY, JSON.stringify(saved))) state.blocked.add(STORAGE_KEY);
@@ -298,6 +305,7 @@ function applyProfile(key) {
   const profile = ALL_PROFILES[key];
   state.checked = new Set(profile.ids === "all" ? allIds() : profile.ids);
   state.hidden = new Set();
+  state.activeProfile = presetProfileId(key);
 }
 
 // Profils prédéfinis et photos proposées viennent de data.js : on ne peut pas les supprimer depuis le navigateur,
@@ -349,13 +357,42 @@ function textWithBreaks(parent, text) {
 }
 
 // --- Textes modifiables (contenteditable) ---
-const hasEdit = (key) => Object.hasOwn(state.edits[state.lang], key);
+// Trois niveaux, du plus prioritaire au moins prioritaire : texte modifié pour le profil actif,
+// texte modifié « global » (les modifications faites avant les profils, ou sans profil actif), texte d'origine.
+const presetProfileId = (key) => "p:" + key;
+const configProfileId = (name) => "c:" + name;
+
+// Textes modifiés du profil actif pour la langue affichée (null si aucun profil n'est actif ou s'il n'en a pas encore).
+function profileLayer() {
+  const set = state.profileEdits[state.activeProfile];
+  return set ? set[state.lang] : null;
+}
+// Jeu dans lequel on écrit : celui du profil actif (créé au besoin), sinon le jeu global.
+function writableLayer() {
+  if (!state.activeProfile) return state.edits[state.lang];
+  if (!state.profileEdits[state.activeProfile]) state.profileEdits[state.activeProfile] = validEdits(null);
+  return state.profileEdits[state.activeProfile][state.lang];
+}
+const hasProfileEdit = (key) => Boolean(profileLayer()) && Object.hasOwn(profileLayer(), key);
+const hasGlobalEdit = (key) => Object.hasOwn(state.edits[state.lang], key);
+const hasEdit = (key) => hasProfileEdit(key) || hasGlobalEdit(key);
+// Texte à afficher quand le profil n'a pas de surcharge : le texte global modifié, sinon l'original.
+const fallbackText = (key, original) => (hasGlobalEdit(key) ? state.edits[state.lang][key] : original);
+const shownText = (key, original) => (hasProfileEdit(key) ? profileLayer()[key] : fallbackText(key, original));
+
+// Supprime la surcharge d'un profil (jeu vide supprimé aussi, pour ne pas laisser de coquille dans la sauvegarde).
+function dropProfileEdit(profileId, lang, key) {
+  const set = state.profileEdits[profileId];
+  if (!set) return;
+  delete set[lang][key];
+  if (Object.keys(set.fr).length + Object.keys(set.en).length === 0) delete state.profileEdits[profileId];
+}
 
 // Crée un élément dont le texte peut être modifié directement dans le CV.
 // `name` : clé de UI_TEXT.editNames, pour le nom accessible (lecteurs d'écran).
 function editable(tag, className, key, original, name) {
-  const node = el(tag, (className ? className + " " : "") + "edit");
-  textWithBreaks(node, hasEdit(key) ? state.edits[state.lang][key] : original);
+  const node = el(tag, (className ? className + " " : "") + "edit" + (hasProfileEdit(key) ? " edit-profile" : ""));
+  textWithBreaks(node, shownText(key, original));
   node.contentEditable = "true";
   node.tabIndex = 0; // accessible au clavier (Tab), puis on tape directement
   node.setAttribute("role", "textbox");
@@ -379,9 +416,19 @@ function setupEditing() {
     const node = target(event);
     if (!node) return;
     const text = cleanEdit(readText(node)).trim();
-    if (text === "" || text === node.dataset.original || text.length > LIMITS.text) delete state.edits[state.lang][node.dataset.key];
-    else state.edits[state.lang][node.dataset.key] = text;
+    const key = node.dataset.key;
+    // Un texte vide, trop long ou identique à ce que le profil afficherait sans surcharge n'est pas une modification.
+    const unchanged = text === "" || text.length > LIMITS.text || text === (state.activeProfile ? fallbackText(key, node.dataset.original) : node.dataset.original);
+    if (unchanged) {
+      if (state.activeProfile) dropProfileEdit(state.activeProfile, state.lang, key);
+      else delete state.edits[state.lang][key];
+    } else {
+      writableLayer()[key] = text;
+    }
+    node.classList.toggle("edit-profile", hasProfileEdit(key));
+    renderProfileEdits();
     saveStateSoon();
+    updateQualitySoon();
   });
 
   // Fermeture de l'onglet en pleine édition : on écrit ce qui est en attente.
@@ -393,11 +440,13 @@ function setupEditing() {
   cv.addEventListener("focusout", (event) => {
     const node = target(event);
     if (!node) return;
-    if (!hasEdit(node.dataset.key)) {
+    const shown = shownText(node.dataset.key, node.dataset.original);
+    if (readText(node) !== shown) {
       node.replaceChildren();
-      textWithBreaks(node, node.dataset.original);
+      textWithBreaks(node, shown);
     }
     saveState();
+    renderProfileEdits();
   });
 
   cv.addEventListener("keydown", (event) => {
@@ -422,9 +471,11 @@ function setupEditing() {
 
   document.getElementById("reset-texts").addEventListener("click", () => {
     if (!window.confirm(UI_TEXT.confirmReset[state.lang])) return;
-    state.edits[state.lang] = Object.create(null);
+    if (state.activeProfile) Object.keys(profileLayer() || {}).forEach((key) => dropProfileEdit(state.activeProfile, state.lang, key));
+    else state.edits[state.lang] = Object.create(null);
     saveState();
     renderCV();
+    renderProfileEdits();
   });
 }
 
@@ -452,23 +503,83 @@ function renderProfiles() {
       saveState();
       renderCV();
       syncControls();
+      renderProfiles();
+      renderProfileEdits();
     });
+    markActive(apply, presetProfileId(key));
     box.appendChild(withDelete(apply, name, () => {
+      if (!window.confirm(UI_TEXT.presetHideConfirm[state.lang])) return;
       hideProfile(key);
       saveState();
       renderProfiles();
+      showUndoToast(UI_TEXT.profileHidden[state.lang].replace("{name}", name), () => {
+        state.hiddenProfiles.delete(key);
+        saveState();
+        renderProfiles();
+      });
     }));
   });
   state.configs.forEach((config, index) => {
-    box.appendChild(withDelete(chip(config.name, () => loadConfig(index)), config.name, () => deleteConfig(index)));
+    const load = chip(config.name, () => loadConfig(index));
+    markActive(load, configProfileId(config.name));
+    box.appendChild(withDelete(load, config.name, () => deleteConfig(index)));
   });
   document.getElementById("profiles-restore").hidden = state.hiddenProfiles.size === 0;
+}
+
+// Le profil actif est celui dont les textes modifiés s'appliquent ; aria-current le dit aux lecteurs d'écran.
+function markActive(button, profileId) {
+  if (state.activeProfile === profileId) button.setAttribute("aria-current", "true");
+}
+
+// Message avec un bouton « Annuler » qui disparaît après UNDO_DELAY_MS. Un seul à la fois : un nouveau remplace l'ancien.
+let toastTimer = null;
+function hideToast() {
+  clearTimeout(toastTimer);
+  toastTimer = null;
+  const toast = document.getElementById("toast");
+  if (toast) toast.hidden = true;
+}
+function showUndoToast(text, onUndo) {
+  const toast = document.getElementById("toast");
+  if (!toast) return;
+  const undo = chip(UI_TEXT.undo[state.lang], () => {
+    hideToast();
+    onUndo();
+  });
+  toast.replaceChildren(el("span", "", text), undo);
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, UNDO_DELAY_MS);
+}
+
+// Liste des textes modifiés pour le profil actif, avec un bouton pour revenir au texte de repli (global ou d'origine).
+function renderProfileEdits() {
+  const box = document.getElementById("profile-edits");
+  if (!box) return;
+  box.replaceChildren();
+  const layer = profileLayer();
+  const keys = layer ? Object.keys(layer) : [];
+  const status = state.activeProfile ? UI_TEXT.profileEditsActive[state.lang].replace("{n}", String(keys.length)) : UI_TEXT.profileEditsNone[state.lang];
+  box.appendChild(el("p", "hint", status));
+  keys.forEach((key) => {
+    const row = el("div", "edit-row");
+    row.appendChild(el("span", "edit-row-text", shortLabel(layer[key], 50)));
+    row.appendChild(chip(UI_TEXT.resetBlock[state.lang], () => {
+      dropProfileEdit(state.activeProfile, state.lang, key);
+      saveState();
+      renderCV();
+      renderProfileEdits();
+    }, { label: UI_TEXT.resetBlock[state.lang] + " : " + shortLabel(layer[key], 30) }));
+    box.appendChild(row);
+  });
 }
 
 function refreshAll() {
   renderToolbar();
   renderControls();
   renderCV();
+  renderProfileEdits();
 }
 
 function saveConfig() {
@@ -518,6 +629,7 @@ function applyConfig(index) {
 function loadConfig(index) {
   const unknown = applyConfig(index);
   if (unknown === null) return;
+  state.activeProfile = configProfileId(state.configs[index].name);
   saveState();
   refreshAll();
   if (unknown > 0) notify(UI_TEXT.configMissing[state.lang].replace("{n}", String(unknown)), true);
@@ -525,17 +637,36 @@ function loadConfig(index) {
 
 function deleteConfig(index) {
   if (!window.confirm(UI_TEXT.configDeleteConfirm[state.lang])) return;
-  state.configs.splice(index, 1);
+  const [removed] = state.configs.splice(index, 1);
+  const id = configProfileId(removed.name);
+  // Les textes modifiés de ce profil partent avec lui (sinon un futur profil du même nom les récupérerait) ; l'annulation les rend.
+  const removedEdits = state.profileEdits[id];
+  delete state.profileEdits[id];
+  const wasActive = state.activeProfile === id;
+  if (wasActive) state.activeProfile = "";
   saveConfigs();
+  saveState();
   renderProfiles();
+  renderProfileEdits();
+  showUndoToast(UI_TEXT.profileDeleted[state.lang].replace("{name}", removed.name), () => {
+    if (state.configs.some((c) => c.name === removed.name)) return;
+    state.configs.splice(Math.min(index, state.configs.length), 0, removed);
+    if (removedEdits) state.profileEdits[id] = removedEdits;
+    if (wasActive) state.activeProfile = id;
+    saveConfigs();
+    saveState();
+    renderProfiles();
+    renderProfileEdits();
+    renderCV();
+  });
 }
 
 function buildBackup() {
-  return { app: "cv-modulaire", version: 1, state: fullState(), configs: state.configs };
+  return { app: "cv-modulaire", version: BACKUP_VERSION, state: fullState(), configs: state.configs };
 }
 
 function exportBackup() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(buildBackup())], { type: "application/json" }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ ...buildBackup(), exportedAt: new Date().toISOString() })], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = "cv-modulaire-sauvegarde.json";
@@ -549,6 +680,8 @@ function emptyProgress() {
     custom: [],
     identity: {},
     edits: {},
+    activeProfile: "",
+    profileEdits: {},
     github: "",
     showPhoto: true,
     onePage: false,
@@ -564,6 +697,8 @@ function emptyProgress() {
 
 function applyBackup(backup) {
   if (!backup || backup.app !== "cv-modulaire") return false;
+  // Une sauvegarde plus récente que l'application peut contenir des champs inconnus : on refuse plutôt que d'en perdre.
+  if (typeof backup.version === "number" && backup.version > BACKUP_VERSION) return false;
   // La photo importée n'est remplacée que si la sauvegarde est valide (elle peut ne pas en contenir).
   const previousPhoto = state.photo;
   state.photo = null;
@@ -690,6 +825,26 @@ function group(title) {
 }
 
 // --- Ajout et suppression d'éléments par l'utilisateur ---
+// Morceau de nom de fichier : sans accents ni caractères spéciaux, mots séparés par « _ ».
+function fileSlug(text) {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^A-Za-z0-9]+/).filter(Boolean).join("_");
+}
+const capitalize = (word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+
+// Nom du profil actif (prédéfini ou créé), ou « Perso » si aucun n'est actif.
+function activeProfileName() {
+  const id = state.activeProfile;
+  if (id.startsWith("p:") && Object.hasOwn(ALL_PROFILES, id.slice(2))) return t(ALL_PROFILES[id.slice(2)].label);
+  if (id.startsWith("c:")) return id.slice(2);
+  return PDF_NO_PROFILE;
+}
+
+// Les navigateurs proposent le titre de la page comme nom du PDF : on le règle juste avant l'impression.
+function pdfFileName() {
+  const person = fileSlug(state.identity.name || CV.name).split("_").map(capitalize).join("_");
+  return ["CV", person, fileSlug(activeProfileName()) || PDF_NO_PROFILE, state.lang.toUpperCase()].join("_");
+}
+
 function pageTitle() {
   const lang = state.lang;
   return SEPARATORS.pageTitle[lang] + (state.identity.name || CV.name) + SEPARATORS.pageTitleLang[lang] + lang.toUpperCase();
@@ -730,6 +885,9 @@ function removeCustom(id) {
     delete state.levels[gone];
     ["fr", "en"].forEach((lang) => {
       Object.keys(state.edits[lang]).filter((key) => key === gone || key.startsWith(gone + ":")).forEach((key) => delete state.edits[lang][key]);
+      Object.keys(state.profileEdits).forEach((id) => {
+        Object.keys(state.profileEdits[id][lang]).filter((key) => key === gone || key.startsWith(gone + ":")).forEach((key) => dropProfileEdit(id, lang, key));
+      });
     });
   });
   if (!CV.summary.variants.some((v) => v.id === state.summaryChoice)) state.summaryChoice = CV.summary.variants[0].id;
@@ -1304,6 +1462,12 @@ function renderToolbar() {
   setText("backup-export", UI_TEXT.backupExport[lang]);
   setText("backup-import", UI_TEXT.backupImport[lang]);
   setText("backup-note", UI_TEXT.backupNote[lang]);
+  setText("label-quality", UI_TEXT.qualityLabel[lang]);
+  setText("label-offer", UI_TEXT.offerLabel[lang]);
+  setText("offer-hint", UI_TEXT.offerHint[lang]);
+  setText("offer-analyze", UI_TEXT.offerAnalyze[lang]);
+  setText("offer-prompt-btn", UI_TEXT.offerPrompt[lang]);
+  document.getElementById("offer-text").setAttribute("aria-label", UI_TEXT.offerLabel[lang]);
   setText("label-edit", UI_TEXT.editLabel[lang]);
   setText("edit-hint", UI_TEXT.editHint[lang]);
   setText("reset-texts", UI_TEXT.resetTexts[lang]);
@@ -1487,6 +1651,182 @@ function renderCV() {
   renderLists(cv, CV.lists.map((l) => l.id).filter((id) => id !== "tech"));
   renderExtra(cv);
   fitOnePage(cv);
+  updateQuality();
+}
+
+// --- Mode offre (les règles pures sont dans offer.js) ---
+// Blocs notés : chaque expérience (avec ses puces) et chaque élément de liste. `kind` choisit combien en proposer.
+function offerBlocks() {
+  const blocks = [];
+  CV.experience.forEach((job) => {
+    const text = [t(job.title), job.org ? t(job.org) : "", ...job.bullets.map((b) => t(b.text))].join(" ");
+    blocks.push({ id: job.id, kind: "exp", label: t(job.title), text, ids: [job.id, ...job.bullets.map((b) => b.id)] });
+  });
+  CV.lists.forEach((list) => {
+    const kind = list.id === "projects" ? "project" : list.id === "tech" ? "skill" : "other";
+    list.items.forEach((item) => {
+      const text = [t(item.label), item.org ? t(item.org) : "", item.text ? t(item.text) : ""].join(" ");
+      blocks.push({ id: item.id, kind, label: t(item.label), text, ids: [item.id] });
+    });
+  });
+  return blocks;
+}
+
+// Coche exactement les blocs choisis ; ne touche ni aux études, ni à la présentation, ni aux langues.
+function applyOfferSelection(blocks, chosenIds) {
+  blocks.forEach((b) => b.ids.forEach((id) => state.checked.delete(id)));
+  blocks.filter((b) => chosenIds.has(b.id)).forEach((b) => b.ids.forEach((id) => state.checked.add(id)));
+  state.activeProfile = ""; // la sélection ne correspond plus à un profil : les textes modifiés redeviennent globaux
+}
+
+function setupOffer() {
+  const input = document.getElementById("offer-text");
+  input.maxLength = MAX_OFFER_CHARS;
+  const results = document.getElementById("offer-results");
+  const promptBox = document.getElementById("offer-prompt");
+  let current = null; // { blocks, chosen: Set } du dernier scoring
+
+  document.getElementById("offer-analyze").addEventListener("click", () => {
+    const lang = state.lang;
+    promptBox.hidden = true;
+    results.replaceChildren();
+    const keywords = extractKeywords(input.value);
+    if (keywords.length === 0) {
+      results.appendChild(el("p", "error", UI_TEXT.offerEmpty[lang]));
+      current = null;
+      return;
+    }
+    const blocks = scoreBlocks(offerBlocks(), keywords);
+    current = { blocks, keywords, chosen: new Set(blocks.filter((b) => b.suggested).map((b) => b.id)) };
+    results.appendChild(el("p", "hint", UI_TEXT.offerKeywords[lang] + keywords.map((k) => k.word).join(", ")));
+    blocks.forEach((b) => {
+      const label = el("label", "check");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = current.chosen.has(b.id);
+      box.addEventListener("change", () => {
+        if (box.checked) current.chosen.add(b.id);
+        else current.chosen.delete(b.id);
+      });
+      label.append(box, el("span", "", b.label + " (" + b.score + " %)"));
+      results.appendChild(label);
+    });
+    const apply = chip(UI_TEXT.offerApply[lang], () => {
+      applyOfferSelection(current.blocks, current.chosen);
+      saveState();
+      renderProfiles();
+      renderProfileEdits();
+      renderCV();
+      syncControls();
+      notify(UI_TEXT.offerApplied[lang], false);
+    });
+    results.appendChild(apply);
+  });
+
+  document.getElementById("offer-prompt-btn").addEventListener("click", async () => {
+    if (input.value.trim() === "") {
+      notify(UI_TEXT.offerEmpty[state.lang], true);
+      return;
+    }
+    promptBox.value = buildPrompt(input.value, offerBlocks(), state.lang);
+    promptBox.hidden = false;
+    promptBox.select();
+    // Le presse-papiers peut être refusé (page non sécurisée, permission) : le texte reste sélectionné pour un copier-coller manuel.
+    try {
+      await navigator.clipboard.writeText(promptBox.value);
+      notify(UI_TEXT.offerCopied[state.lang], false);
+    } catch (err) {
+      console.warn("Copie dans le presse-papiers impossible :", err);
+      notify(UI_TEXT.offerCopyManual[state.lang], true);
+    }
+  });
+}
+
+// --- Contrôle qualité en direct (les règles pures sont dans quality.js ; ici on mesure et on affiche) ---
+const FALLBACK_LINE_HEIGHT_PX = 14;
+const QUALITY_DELAY_MS = 400;
+let qualityTimer = null;
+function updateQualitySoon() {
+  clearTimeout(qualityTimer);
+  qualityTimer = setTimeout(updateQuality, QUALITY_DELAY_MS);
+}
+
+// Hauteur d'une ligne de texte du CV, en px (non zoomée, comme scrollHeight).
+function lineHeightPx(cv) {
+  const sample = cv.querySelector("li") || cv;
+  const value = parseFloat(getComputedStyle(sample).lineHeight);
+  return Number.isFinite(value) ? value : FALLBACK_LINE_HEIGHT_PX;
+}
+
+// Nombre de lignes libres sur la page (négatif si le contenu dépasse). Même mesure que fitOnePage, au zoom actuel.
+function linesLeft(cv) {
+  const fit = state.onePage ? Number(cv.style.getPropertyValue("--fit")) || 1 : 1;
+  const limit = document.getElementById("a4-probe").getBoundingClientRect().height - FIT_MARGIN_PX;
+  const previousMin = cv.style.minHeight;
+  cv.style.minHeight = "0";
+  const free = limit / fit - cv.scrollHeight;
+  cv.style.minHeight = previousMin;
+  return Math.floor(free / lineHeightPx(cv));
+}
+
+// Puces et lignes de liste qui font plus de MAX_BULLET_LINES lignes (une boîte en ligne a un rectangle par ligne).
+function tooLongBullets(cv) {
+  cv.querySelectorAll(".too-long").forEach((node) => node.classList.remove("too-long"));
+  const found = [...cv.querySelectorAll(".entry li .edit, .sub li .edit")].filter((node) => node.getClientRects().length > MAX_BULLET_LINES);
+  found.forEach((node) => node.classList.add("too-long"));
+  return found.map((node) => ({ text: node.textContent, lines: node.getClientRects().length }));
+}
+
+// Textes comparés pour les doublons : lignes « feuilles » (sans sous-liste), détails de formation et présentation.
+function duplicateBlocks(cv) {
+  const blocks = [];
+  const summary = cv.querySelector(".summary");
+  if (summary) blocks.push({ section: "summary", text: summary.textContent });
+  cv.querySelectorAll(".cv-section").forEach((section) => {
+    const name = section.querySelector("h2").textContent;
+    section.querySelectorAll("li, .detail").forEach((node) => {
+      if (!node.querySelector("li")) blocks.push({ section: name, text: node.textContent });
+    });
+  });
+  return blocks;
+}
+
+function computeQuality() {
+  const cv = document.getElementById("cv");
+  const lang = state.lang;
+  const alerts = [];
+  const lines = linesLeft(cv);
+  const bullets = tooLongBullets(cv);
+  bullets.forEach((b) => alerts.push(UI_TEXT.qBullet[lang].replace("{n}", String(b.lines)).replace("{text}", shortLabel(b.text, 60))));
+  const hollow = new Set();
+  cv.querySelectorAll(".edit").forEach((node) => findHollowWords(node.textContent, lang).forEach((w) => hollow.add(w)));
+  if (hollow.size > 0) alerts.push(UI_TEXT.qHollow[lang].replace("{words}", [...hollow].join(", ")));
+  findDuplicates(duplicateBlocks(cv)).forEach(({ a, b }) => {
+    alerts.push(UI_TEXT.qDuplicate[lang].replace("{a}", shortLabel(a.text, 45)).replace("{b}", shortLabel(b.text, 45)));
+  });
+  if (state.contact.phone) {
+    const problem = checkPhone(state.identity.phone || CV.contact.phone, lang);
+    if (problem) alerts.push(UI_TEXT.qPhone[problem][lang]);
+  }
+  return { lines, alerts };
+}
+
+function updateQuality() {
+  clearTimeout(qualityTimer);
+  qualityTimer = null;
+  if (typeof document === "undefined") return;
+  const box = document.getElementById("quality");
+  if (!box) return;
+  const { lines, alerts } = computeQuality();
+  const counter = lines >= 0 ? UI_TEXT.qLinesLeft[state.lang].replace("{n}", String(lines)) : UI_TEXT.qLinesOver[state.lang].replace("{n}", String(-lines));
+  box.replaceChildren(el("p", lines >= 0 ? "quality-ok" : "error", counter));
+  if (alerts.length === 0) {
+    box.appendChild(el("p", "hint", UI_TEXT.qNone[state.lang]));
+    return;
+  }
+  const list = el("ul", "quality-list");
+  alerts.forEach((text) => list.appendChild(el("li", "", text)));
+  box.appendChild(list);
 }
 
 // Réduit le CV (zoom) jusqu'à ce qu'il tienne sur un A4. La largeur est agrandie d'autant
@@ -1551,20 +1891,30 @@ function init() {
         renderToolbar();
         renderControls();
         renderCV();
+        renderProfileEdits();
       });
     });
     setupEditing();
     setupConfigs();
+    setupOffer();
     // Demande au navigateur de ne pas effacer la progression quand il manque de place.
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     document.getElementById("export-btn").addEventListener("click", () => window.print());
     renderToolbar();
     renderControls();
     renderCV();
+    renderProfileEdits();
     // Les polices web arrivent après le premier rendu et changent la hauteur du CV : on remesure.
-    const refit = () => fitOnePage(document.getElementById("cv"));
+    const refit = () => {
+      fitOnePage(document.getElementById("cv"));
+      updateQuality();
+    };
     if (document.fonts) document.fonts.ready.then(refit);
-    window.addEventListener("beforeprint", refit);
+    window.addEventListener("beforeprint", () => {
+      refit();
+      document.title = pdfFileName();
+    });
+    window.addEventListener("afterprint", () => { document.title = pageTitle(); });
   } catch (err) {
     console.error("Démarrage impossible :", err);
     showFatal("Erreur : l'application n'a pas pu s'afficher (" + err.message + "). / The app could not be displayed.");

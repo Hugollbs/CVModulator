@@ -7,6 +7,7 @@ const LIMITS = { line: 200, text: 2000, identity: 100, github: 100, configName: 
 const MAX_CHECKED = 1000; // nombre d'ids cochés conservés
 const MAX_CUSTOM = 200; // éléments ajoutés par l'utilisateur
 const MAX_CONFIGS = 30;
+const MAX_PROFILE_EDITS = MAX_CONFIGS + 20; // un jeu de textes par profil prédéfini ou créé
 const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
 // Types de champ : `line` = une ligne courte, `long` = texte plus long mais sur une seule ligne
@@ -95,6 +96,24 @@ function validEdits(saved, ctx) {
       if (ctx && !ctx.editBases.has(key.split(":")[0])) return;
       result[lang][key] = cleanEdit(text);
     });
+  });
+  return result;
+}
+
+// Identifiant du profil dont les textes sont modifiés : "p:<clé>" (prédéfini) ou "c:<nom>" (créé). Chaîne vide = aucun.
+function validProfileId(value) {
+  if (typeof value !== "string" || value.length > LIMITS.configName + 2) return "";
+  return /^[pc]:./.test(value) ? cleanLine(value, LIMITS.configName + 2) : "";
+}
+
+// Textes modifiés par profil : { idProfil: { fr: {...}, en: {...} } }. Chaque jeu est validé comme les textes globaux.
+function validProfileEdits(saved, ctx) {
+  const result = Object.create(null);
+  if (!saved || typeof saved !== "object") return result;
+  Object.entries(saved).slice(0, MAX_PROFILE_EDITS).forEach(([id, edits]) => {
+    if (id === "__proto__" || validProfileId(id) !== id) return;
+    const valid = validEdits(edits, ctx);
+    if (Object.keys(valid.fr).length + Object.keys(valid.en).length > 0) result[id] = valid;
   });
   return result;
 }
