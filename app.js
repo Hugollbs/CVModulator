@@ -1462,6 +1462,11 @@ function renderToolbar() {
   setText("backup-import", UI_TEXT.backupImport[lang]);
   setText("backup-note", UI_TEXT.backupNote[lang]);
   setText("label-quality", UI_TEXT.qualityLabel[lang]);
+  setText("label-offer", UI_TEXT.offerLabel[lang]);
+  setText("offer-hint", UI_TEXT.offerHint[lang]);
+  setText("offer-analyze", UI_TEXT.offerAnalyze[lang]);
+  setText("offer-prompt-btn", UI_TEXT.offerPrompt[lang]);
+  document.getElementById("offer-text").setAttribute("aria-label", UI_TEXT.offerLabel[lang]);
   setText("label-edit", UI_TEXT.editLabel[lang]);
   setText("edit-hint", UI_TEXT.editHint[lang]);
   setText("reset-texts", UI_TEXT.resetTexts[lang]);
@@ -1648,6 +1653,94 @@ function renderCV() {
   updateQuality();
 }
 
+// --- Mode offre (les règles pures sont dans offer.js) ---
+// Blocs notés : chaque expérience (avec ses puces) et chaque élément de liste. `kind` choisit combien en proposer.
+function offerBlocks() {
+  const blocks = [];
+  CV.experience.forEach((job) => {
+    const text = [t(job.title), job.org ? t(job.org) : "", ...job.bullets.map((b) => t(b.text))].join(" ");
+    blocks.push({ id: job.id, kind: "exp", label: t(job.title), text, ids: [job.id, ...job.bullets.map((b) => b.id)] });
+  });
+  CV.lists.forEach((list) => {
+    const kind = list.id === "projects" ? "project" : list.id === "tech" ? "skill" : "other";
+    list.items.forEach((item) => {
+      const text = [t(item.label), item.org ? t(item.org) : "", item.text ? t(item.text) : ""].join(" ");
+      blocks.push({ id: item.id, kind, label: t(item.label), text, ids: [item.id] });
+    });
+  });
+  return blocks;
+}
+
+// Coche exactement les blocs choisis ; ne touche ni aux études, ni à la présentation, ni aux langues.
+function applyOfferSelection(blocks, chosenIds) {
+  blocks.forEach((b) => b.ids.forEach((id) => state.checked.delete(id)));
+  blocks.filter((b) => chosenIds.has(b.id)).forEach((b) => b.ids.forEach((id) => state.checked.add(id)));
+  state.activeProfile = ""; // la sélection ne correspond plus à un profil : les textes modifiés redeviennent globaux
+}
+
+function setupOffer() {
+  const input = document.getElementById("offer-text");
+  input.maxLength = MAX_OFFER_CHARS;
+  const results = document.getElementById("offer-results");
+  const promptBox = document.getElementById("offer-prompt");
+  let current = null; // { blocks, chosen: Set } du dernier scoring
+
+  document.getElementById("offer-analyze").addEventListener("click", () => {
+    const lang = state.lang;
+    promptBox.hidden = true;
+    results.replaceChildren();
+    const keywords = extractKeywords(input.value);
+    if (keywords.length === 0) {
+      results.appendChild(el("p", "error", UI_TEXT.offerEmpty[lang]));
+      current = null;
+      return;
+    }
+    const blocks = scoreBlocks(offerBlocks(), keywords);
+    current = { blocks, keywords, chosen: new Set(blocks.filter((b) => b.suggested).map((b) => b.id)) };
+    results.appendChild(el("p", "hint", UI_TEXT.offerKeywords[lang] + keywords.map((k) => k.word).join(", ")));
+    blocks.forEach((b) => {
+      const label = el("label", "check");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = current.chosen.has(b.id);
+      box.addEventListener("change", () => {
+        if (box.checked) current.chosen.add(b.id);
+        else current.chosen.delete(b.id);
+      });
+      label.append(box, el("span", "", b.label + " (" + b.score + " %)"));
+      results.appendChild(label);
+    });
+    const apply = chip(UI_TEXT.offerApply[lang], () => {
+      applyOfferSelection(current.blocks, current.chosen);
+      saveState();
+      renderProfiles();
+      renderProfileEdits();
+      renderCV();
+      syncControls();
+      notify(UI_TEXT.offerApplied[lang], false);
+    });
+    results.appendChild(apply);
+  });
+
+  document.getElementById("offer-prompt-btn").addEventListener("click", async () => {
+    if (input.value.trim() === "") {
+      notify(UI_TEXT.offerEmpty[state.lang], true);
+      return;
+    }
+    promptBox.value = buildPrompt(input.value, offerBlocks(), state.lang);
+    promptBox.hidden = false;
+    promptBox.select();
+    // Le presse-papiers peut être refusé (page non sécurisée, permission) : le texte reste sélectionné pour un copier-coller manuel.
+    try {
+      await navigator.clipboard.writeText(promptBox.value);
+      notify(UI_TEXT.offerCopied[state.lang], false);
+    } catch (err) {
+      console.warn("Copie dans le presse-papiers impossible :", err);
+      notify(UI_TEXT.offerCopyManual[state.lang], true);
+    }
+  });
+}
+
 // --- Contrôle qualité en direct (les règles pures sont dans quality.js ; ici on mesure et on affiche) ---
 const FALLBACK_LINE_HEIGHT_PX = 14;
 const QUALITY_DELAY_MS = 400;
@@ -1802,6 +1895,7 @@ function init() {
     });
     setupEditing();
     setupConfigs();
+    setupOffer();
     // Demande au navigateur de ne pas effacer la progression quand il manque de place.
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     document.getElementById("export-btn").addEventListener("click", () => window.print());

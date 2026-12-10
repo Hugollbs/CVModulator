@@ -10,7 +10,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const silent = { ...console, warn: () => {} }; // les avertissements attendus (données corrompues) ne servent à rien ici
 const context = vm.createContext({ console: silent, setTimeout, clearTimeout });
 
-for (const file of ["data.js", "i18n.js", "validate.js", "quality.js", "app.js", "tests/cases.js"]) {
+for (const file of ["data.js", "i18n.js", "validate.js", "quality.js", "offer.js", "app.js", "tests/cases.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
 }
 
