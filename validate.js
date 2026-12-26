@@ -142,7 +142,7 @@ function validIdentity(saved) {
 }
 
 // Ne garde que les ajouts bien formés (type connu, id unique, champ obligatoire, parent existant).
-// ctx.listIds : sections génériques d'origine ; ctx.jobIds : expériences d'origine.
+// ctx.listIds : sections génériques d'origine ; ctx.parentIds : éléments d'origine qui acceptent des puces.
 function validCustom(saved, ctx) {
   if (!Array.isArray(saved)) return [];
   const seen = new Set();
@@ -163,7 +163,7 @@ function validCustom(saved, ctx) {
       entry.bullets = raw.bullets === true;
     }
     if (raw.kind === "bullet") {
-      const parentOk = ctx.jobIds.includes(raw.parent) || result.some((c) => c.kind === "exp" && c.id === raw.parent);
+      const parentOk = ctx.parentIds.includes(raw.parent) || result.some((c) => (c.kind === "exp" || c.kind === "item") && c.id === raw.parent);
       if (!parentOk) return;
       entry.parent = raw.parent;
     }

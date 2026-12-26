@@ -470,6 +470,27 @@ test("l'environnement d'un élément ajouté est gardé et affiché, en françai
   same(find("cabcd0008").org, undefined, "sans environnement, pas de tiret");
 });
 
+test("une puce s'ajoute sous un élément de liste, d'origine ou ajouté, et part avec lui", () => {
+  resetApp(fakeStorage());
+  const list = BASE.lists[0];
+  const origin = list.items[0].id;
+  const bullet = (id, parent) => ({ id, kind: "bullet", parent, text: "Puce " + id });
+  state.custom = validCustom([
+    { id: "cabcd0010", kind: "item", list: list.id, label: "Nouveau" },
+    bullet("cabcd0011", "cabcd0010"), bullet("cabcd0012", origin), bullet("cabcd0013", "inconnu"),
+  ], dataContext());
+  same(state.custom.map((c) => c.id), ["cabcd0010", "cabcd0011", "cabcd0012"], "parent inconnu refusé");
+  applyCustom();
+  const added = (id) => CV.lists[0].items.find((i) => i.id === id).added.map((b) => b.id);
+  same(added("cabcd0010"), ["cabcd0011"]);
+  same(added(origin), ["cabcd0012"]);
+  assert(collectIds(true).includes("cabcd0012"), "la puce fait partie des ids connus");
+  const undo = removeItem(origin);
+  same(state.custom.map((c) => c.id), ["cabcd0010", "cabcd0011"], "la puce part avec son élément");
+  undo();
+  same(added(origin), ["cabcd0012"], "et revient avec lui");
+});
+
 // --- Suppression de profils ---
 // Le CV d'exemple n'a que « Tout » et « Vide » : on ajoute un profil d'origine le temps du test.
 function withPreset(run) {

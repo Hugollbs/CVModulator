@@ -45,7 +45,7 @@ function dataContext() {
     levelItemIds: CV.languages.items.filter((l) => l.level).map((l) => l.id),
     levelOptions: LANGUAGE_LEVELS,
     listIds: BASE.lists.map((l) => l.id),
-    jobIds: BASE.experience.map((j) => j.id),
+    parentIds: [...BASE.experience, ...BASE.lists.flatMap((l) => l.items)].map((parent) => parent.id),
     editBases: new Set([...collectIds(true), "subtitle", ...CV.summary.variants.map((v) => v.key)]),
   };
 }
@@ -188,11 +188,13 @@ function applyCustom() {
 
   const kept = (items) => items.filter((item) => !state.deleted.has(item.id));
 
+  const addedBullet = (c) => ({ id: c.id, custom: true, text: pair(c, "text") });
+
   const jobs = kept(BASE.experience).map((j) => ({ ...j, bullets: kept(j.bullets) }));
   of("exp").forEach((c) => jobs.push({ id: c.id, custom: true, title: pair(c, "title"), org: optional(c, "org"), dates: optional(c, "dates"), flag: optional(c, "flag"), bullets: [] }));
   of("bullet").forEach((c) => {
     const job = jobs.find((j) => j.id === c.parent);
-    if (job) job.bullets.push({ id: c.id, custom: true, text: pair(c, "text") });
+    if (job) job.bullets.push(addedBullet(c));
   });
   CV.experience = jobs;
 
@@ -206,7 +208,7 @@ function applyCustom() {
     items: [
       ...kept(list.items),
       ...of("item").filter((c) => c.list === list.id).map((c) => ({ id: c.id, custom: true, bullets: c.bullets, label: pair(c, "label"), org: optional(c, "org"), text: pair(c, "text"), dates: optional(c, "dates"), flag: optional(c, "flag") })),
-    ],
+    ].map((item) => ({ ...item, added: of("bullet").filter((c) => c.parent === item.id).map(addedBullet) })), // puces ajoutées, après les lignes de `text`
   }));
 
   CV.languages = {
@@ -280,6 +282,9 @@ function loadState() {
   if (!visiblePhotos().some((p) => p.id === state.photoChoice)) chooseFirstPhoto();
 }
 
+// Puces ajoutées sous un élément de liste ; `added` n'existe pas encore tant qu'applyCustom() n'est pas passé.
+const addedBullets = (item) => item.added || [];
+
 // --- Liste de tous les ids, pour le profil « Tout » ---
 // Les éléments avec `flag` (à confirmer / profil particulier) ne sont jamais cochés d'office.
 function collectIds(withFlagged) {
@@ -288,7 +293,7 @@ function collectIds(withFlagged) {
   CV.experience.filter(keep).forEach((e) => ids.push(e.id, ...e.bullets.map((b) => b.id)));
   CV.education.forEach((e) => ids.push(e.id));
   CV.languages.items.forEach((l) => ids.push(l.id));
-  CV.lists.forEach((list) => list.items.filter(keep).forEach((i) => ids.push(i.id)));
+  CV.lists.forEach((list) => list.items.filter(keep).forEach((i) => ids.push(i.id, ...addedBullets(i).map((b) => b.id))));
   return ids;
 }
 const allIds = () => collectIds(false);
@@ -1371,18 +1376,23 @@ function summaryControls() {
   return summary;
 }
 
+// Puces d'une expérience ou d'un élément de liste : une case et une croix par puce, puis le formulaire « + Puce ».
+function bulletControls(panel, parentId, bullets) {
+  bullets.forEach((b) => {
+    const box = itemCheckbox(b.id, t(b.text), { className: "child", enabled: () => isOn(parentId) });
+    box.appendChild(removeButton(b.id, t(b.text)));
+    panel.appendChild(box);
+  });
+  panel.appendChild(addForm("bullet-" + parentId, UI_TEXT.addBullet[state.lang], [{ ...FIELD("bulletText", true, "long"), name: "text" }], (v) => addCustom({ kind: "bullet", parent: parentId, text: v.text }), UI_TEXT.singleLineHint[state.lang]));
+}
+
 function experienceControls() {
   const exp = group(UI_TEXT.sections.experience[state.lang]);
   CV.experience.forEach((job) => {
     const jobBox = itemCheckbox(job.id, t(job.title), { className: "parent", flag: job.flag });
     jobBox.appendChild(removeButton(job.id, t(job.title)));
     exp.appendChild(jobBox);
-    job.bullets.forEach((b) => {
-      const box = itemCheckbox(b.id, t(b.text), { className: "child", enabled: () => isOn(job.id) });
-      box.appendChild(removeButton(b.id, t(b.text)));
-      exp.appendChild(box);
-    });
-    exp.appendChild(addForm("bullet-" + job.id, UI_TEXT.addBullet[state.lang], [{ ...FIELD("bulletText", true, "long"), name: "text" }], (v) => addCustom({ kind: "bullet", parent: job.id, text: v.text }), UI_TEXT.singleLineHint[state.lang]));
+    bulletControls(exp, job.id, job.bullets);
   });
   exp.appendChild(addForm("exp", UI_TEXT.add[state.lang], [FIELD("title", true), FIELD("org"), FIELD("dates")], (v) => addCustom({ kind: "exp", ...v }), UI_TEXT.addHint[state.lang]));
   return exp;
@@ -1417,6 +1427,7 @@ function listControls(list) {
         syncControls();
       }, { className: "child", enabled: () => isOn(item.id) }));
     });
+    bulletControls(box, item.id, addedBullets(item));
   });
   const hint = UI_TEXT.addHint[state.lang] + " " + UI_TEXT.multilineHint[state.lang];
   const environment = { ...FIELD("org"), label: UI_TEXT.fields.environment }; // même champ que « Structure », autre sens ici
@@ -1597,8 +1608,8 @@ function renderLists(cv, onlyIds) {
       // des expériences : intitulé et structure à gauche, dates à droite.
       if (item.dates || item.org) li.appendChild(row(label, datesNode(item.id + ":dates", item.dates ? t(item.dates) : ""), orgInline(item)));
       else li.appendChild(label);
+      const sub = el("ul", "sub");
       if (text.includes("\n") || item.bullets) {
-        const sub = el("ul", "sub");
         const lineIds = itemLineIds(item);
         text.split("\n").forEach((part, i) => {
           if (state.hidden.has(lineIds[i])) return;
@@ -1606,11 +1617,16 @@ function renderLists(cv, onlyIds) {
           subItem.appendChild(editable("span", "", item.id + ":text" + i, part, "text"));
           sub.appendChild(subItem);
         });
-        if (sub.childNodes.length > 0) li.appendChild(sub);
       } else if (text) {
         li.appendChild(document.createTextNode(SEPARATORS.label[state.lang]));
         li.appendChild(editable("span", "", item.id + ":text", text, "text"));
       }
+      addedBullets(item).filter((b) => isOn(b.id)).forEach((b) => {
+        const subItem = el("li");
+        subItem.appendChild(editable("span", "", b.id, t(b.text), "bullet"));
+        sub.appendChild(subItem);
+      });
+      if (sub.childNodes.length > 0) li.appendChild(sub);
       ul.appendChild(li);
     });
     section.appendChild(ul);
