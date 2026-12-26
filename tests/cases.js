@@ -34,6 +34,8 @@ function fakeStorage(initial = {}, refuse = () => false) {
 function resetApp(storage) {
   storageBackend = storage;
   state.custom = [];
+  state.deleted = new Set();
+  state.serverPhotos = [];
   applyCustom();
   state.configs = [];
   state.blocked = new Set();
@@ -45,7 +47,6 @@ function resetApp(storage) {
   state.profileEdits = Object.create(null);
   state.levels = defaultLevels();
   state.hidden = new Set();
-  state.hiddenPhotos = new Set();
   applyProfile("all");
 }
 
@@ -412,34 +413,115 @@ test("une ancienne sauvegarde avec des profils masqués se charge, et le masquag
   assert(!("hiddenProfiles" in fullState()), "le champ ne doit plus être enregistré");
 });
 
-test("au chargement, les photos masquées inconnues sont ignorées", () => {
-  resetApp(fakeStorage());
-  applySaved({ lang: "fr", checked: [], hiddenPhotos: ["fantome"] });
-  same([...state.hiddenPhotos], []);
+// --- Suppression d'éléments et de photos ---
+test("supprimer un élément d'origine le retire du CV, et il ne revient pas au rechargement", () => {
+  const storage = fakeStorage();
+  resetApp(storage);
+  const job = BASE.experience[0];
+  removeItem(job.id);
+  assert(!CV.experience.some((j) => j.id === job.id), "l'expérience doit disparaître");
+  saveState();
+  resetApp(storage);
+  loadState();
+  assert(!CV.experience.some((j) => j.id === job.id), "la suppression doit survivre au rechargement");
+  applyProfile("all");
+  assert(!isOn(job.id), "« Tout » ne doit pas le recocher");
 });
 
-test("une configuration (profil créé) ne garde pas les photos masquées", () => {
+test("annuler une suppression rend l'élément, sa case et ses textes modifiés", () => {
   resetApp(fakeStorage());
-  assert(!("hiddenPhotos" in snapshot()), "masquage global, pas par profil");
+  const id = BASE.education[0].id;
+  state.edits.fr[id + ":title"] = "Global";
+  writableLayer()[id + ":title"] = "Profil";
+  const undo = removeItem(id);
+  same(Object.keys(state.edits.fr), []);
+  same(Object.keys(state.profileEdits), []);
+  undo();
+  assert(CV.education.some((e) => e.id === id) && isOn(id));
+  same(state.edits.fr[id + ":title"], "Global");
+  same(shownText(id + ":title", "origine"), "Profil");
+  same([...state.deleted], []);
 });
 
-test("masquer la photo affichée bascule sur la première photo encore visible", () => {
+test("supprimer une expérience supprime aussi les puces ajoutées dessous, et annuler les rend", () => {
+  resetApp(fakeStorage());
+  const id = BASE.experience[0].id;
+  state.custom = validCustom([{ id: "cabcd0009", kind: "bullet", parent: id, text: "Puce" }], dataContext());
+  applyCustom();
+  const undo = removeItem(id);
+  same(state.custom, []);
+  undo();
+  assert(CV.experience.find((j) => j.id === id).bullets.some((b) => b.id === "cabcd0009"));
+});
+
+test("un ancien profil ne fait pas revenir un élément ajouté puis supprimé", () => {
+  resetApp(fakeStorage());
+  state.custom = validCustom([{ id: "cabcd0009", kind: "edu", title: "Ajout" }], dataContext());
+  applyCustom();
+  state.checked.add("cabcd0009");
+  state.configs = [{ name: "P", data: snapshot() }];
+  removeItem("cabcd0009");
+  applyConfig(0);
+  assert(!CV.education.some((e) => e.id === "cabcd0009"));
+});
+
+test("il reste toujours un texte de présentation, même si tous sont supprimés", () => {
+  resetApp(fakeStorage());
+  BASE.summary.variants.forEach((v) => removeItem(v.id));
+  same(CV.summary.variants.length, 1);
+  assert(CV.summary.variants.some((v) => v.id === state.summaryChoice));
+});
+
+test("une configuration (profil créé) ne garde pas les suppressions", () => {
+  resetApp(fakeStorage());
+  assert(!("deleted" in snapshot()), "suppressions globales, pas par profil");
+});
+
+test("supprimer la photo affichée bascule sur la première restante, y compris une photo du serveur", () => {
   withPhotos(TWO_PHOTOS, () => {
     resetApp(fakeStorage());
+    state.serverPhotos = ["0123456789abcdef"];
     state.photoChoice = "a";
-    hidePhoto("a");
+    deletePhoto(CV.photos[0]);
     same(state.photoChoice, "b");
-    same(visiblePhotos().map((p) => p.id), ["b"]);
-    hidePhoto("b");
-    same(state.photoChoice, "", "plus aucune photo proposée visible");
+    deletePhoto(CV.photos[1]);
+    same(state.photoChoice, "0123456789abcdef");
+    same(visiblePhotos().map((p) => p.src), ["api/photos/0123456789abcdef.jpg"]);
   });
 });
 
-test("importer une sauvegarde remet les photos masquées à zéro", () => {
+test("importer une sauvegarde sans suppressions rend les éléments d'origine", () => {
   resetApp(fakeStorage());
-  state.hiddenPhotos.add("a");
+  removeItem(BASE.education[0].id);
   assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: [] }, configs: [] }));
-  same(state.hiddenPhotos.size, 0);
+  same(state.deleted.size, 0);
+  same(CV.education.length, BASE.education.length);
+});
+
+// --- Partie partagée avec le serveur ---
+test("la partie du serveur remplace celle du navigateur sans toucher à la sélection", () => {
+  const storage = fakeStorage();
+  resetApp(storage);
+  state.edits.fr["summary"] = "Local";
+  state.checked = new Set(["summary"]);
+  state.onePage = true;
+  saveState();
+  const shared = { ...JSON.parse(JSON.stringify(sharedState())), edits: { fr: { summary: "Serveur" }, en: {} }, github: "github.com/x" };
+  resetApp(storage);
+  state.onePage = false;
+  loadState(shared);
+  same(state.edits.fr["summary"], "Serveur");
+  same(state.github, "github.com/x");
+  same([...state.checked], ["summary"]);
+  same(state.onePage, true);
+});
+
+test("premier passage sur un appareil : les ajouts du serveur sont là et cochés par « Tout »", () => {
+  resetApp(fakeStorage());
+  const shared = { custom: [{ id: "cabcd0009", kind: "edu", title: "Ajout" }], deleted: [BASE.education[0].id], edits: {}, profileEdits: {}, identity: {}, github: "" };
+  loadState(shared);
+  assert(isOn("cabcd0009"));
+  assert(!CV.education.some((e) => e.id === BASE.education[0].id));
 });
 
 // --- Textes par profil ---

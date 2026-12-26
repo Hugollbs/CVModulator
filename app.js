@@ -33,8 +33,9 @@ const CONFIGS_KEY = "cv-modulaire-configs-v1";
 const DEFAULT_LEVEL = "B2";
 const PDF_NO_PROFILE = "Perso";
 const UNDO_DELAY_MS = 5000;
-// Version du format de sauvegarde JSON : 1 = avant les textes par profil, 2 = avec profileEdits/activeProfile.
-const BACKUP_VERSION = 2;
+// Version du format de sauvegarde JSON : 1 = avant les textes par profil, 2 = avec profileEdits/activeProfile,
+// 3 = avec `deleted` (éléments d'origine supprimés).
+const BACKUP_VERSION = 3;
 // Profil « Vide » ajouté aux profils des données, sans modifier l'objet PROFILES.
 const ALL_PROFILES = { ...PROFILES, empty: { label: { fr: "Vide", en: "Empty" }, ids: [] } };
 
@@ -52,18 +53,18 @@ function dataContext() {
 
 const BASE = { summary: CV.summary, experience: CV.experience, education: CV.education, lists: CV.lists, languages: CV.languages };
 
-const state = { custom: [], identity: { name: "", address: "", phone: "", email: "" }, contact: { address: true, phone: true, email: true, github: true }, github: "", configs: [], blocked: new Set(), saveFailed: false, lang: "fr", checked: new Set(), hidden: new Set(), hiddenPhotos: new Set(), levels: {}, showPhoto: true, onePage: false, showSubtitle: true, titleColor: DEFAULT_TITLE_COLOR, photo: null, photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "", summaryChoice: CV.summary.variants[0].id, edits: { fr: {}, en: {} }, activeProfile: "", profileEdits: Object.create(null) };
+const state = { custom: [], identity: { name: "", address: "", phone: "", email: "" }, contact: { address: true, phone: true, email: true, github: true }, github: "", configs: [], blocked: new Set(), saveFailed: false, lang: "fr", checked: new Set(), hidden: new Set(), deleted: new Set(), serverPhotos: [], levels: {}, showPhoto: true, onePage: false, showSubtitle: true, titleColor: DEFAULT_TITLE_COLOR, photo: null, photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "", summaryChoice: CV.summary.variants[0].id, edits: { fr: {}, en: {} }, activeProfile: "", profileEdits: Object.create(null) };
 
 // --- Sauvegarde locale (facultative : le CV marche sans) ---
 // Tout ce qui constitue la progression (sélection + textes + photo importée).
 function fullState() {
-  return { lang: state.lang, checked: [...state.checked], hidden: [...state.hidden], levels: state.levels, showPhoto: state.showPhoto, onePage: state.onePage, showSubtitle: state.showSubtitle, titleColor: state.titleColor, photo: state.photo, photoChoice: state.photoChoice, summaryChoice: state.summaryChoice, contact: state.contact, github: state.github, edits: state.edits, activeProfile: state.activeProfile, profileEdits: state.profileEdits, custom: state.custom, identity: state.identity, hiddenPhotos: [...state.hiddenPhotos] };
+  return { lang: state.lang, checked: [...state.checked], hidden: [...state.hidden], levels: state.levels, showPhoto: state.showPhoto, onePage: state.onePage, showSubtitle: state.showSubtitle, titleColor: state.titleColor, photo: state.photo, photoChoice: state.photoChoice, summaryChoice: state.summaryChoice, contact: state.contact, github: state.github, edits: state.edits, activeProfile: state.activeProfile, profileEdits: state.profileEdits, custom: state.custom, identity: state.identity, deleted: [...state.deleted] };
 }
 
 // Ce que garde une configuration : la sélection, plus le contenu des éléments ajoutés cochés
-// (pour pouvoir les retrouver s'ils ont été supprimés depuis). Textes modifiés, identité, photo et masquages restent globaux.
+// (pour pouvoir les retrouver s'ils ont été supprimés depuis). Textes modifiés, identité, photo et suppressions restent globaux.
 function snapshot() {
-  const { photo, edits, activeProfile, profileEdits, custom, identity, hiddenPhotos, ...selection } = fullState();
+  const { photo, edits, activeProfile, profileEdits, custom, identity, deleted, ...selection } = fullState();
   return { ...selection, levels: { ...selection.levels }, contact: { ...selection.contact }, customItems: custom.map((c) => ({ ...c })), customPhoto: Boolean(photo) };
 }
 
@@ -72,8 +73,9 @@ function setSaveStatus(ok) {
   const status = typeof document === "undefined" ? null : document.getElementById("save-status");
   if (status) {
     const failure = state.blocked.size > 0 ? UI_TEXT.saveBlocked : UI_TEXT.saveError;
-    status.textContent = ok ? UI_TEXT.saveOk[state.lang] : failure[state.lang];
-    status.classList.toggle("error", !ok);
+    const saved = sync.mode === "off" ? UI_TEXT.saveOk[state.lang] : syncStatusText();
+    status.textContent = ok ? saved : failure[state.lang];
+    status.classList.toggle("error", !ok || syncFailed());
   }
 }
 
@@ -96,6 +98,7 @@ function notify(text, isError) {
 function saveState() {
   clearTimeout(saveTimer);
   saveTimer = null;
+  syncShared();
   if (state.blocked.has(STORAGE_KEY)) return setSaveStatus(false);
   try {
     const { photo, ...progress } = fullState();
@@ -175,14 +178,16 @@ function shortLabel(text, max = 30) {
   return (space > 0 ? cut.slice(0, space) : cut) + "…";
 }
 
-// Reconstruit CV.* = données d'origine + ajouts.
+// Reconstruit CV.* = données d'origine - suppressions + ajouts.
 function applyCustom() {
   const same = (value) => ({ fr: value, en: value });
   const pair = (c, field) => ({ fr: c[field], en: c[field + "En"] || c[field] });
   const optional = (c, field) => (c[field] || c[field + "En"] ? pair(c, field) : undefined);
   const of = (kind) => state.custom.filter((c) => c.kind === kind);
 
-  const jobs = BASE.experience.map((j) => ({ ...j, bullets: [...j.bullets] }));
+  const kept = (items) => items.filter((item) => !state.deleted.has(item.id));
+
+  const jobs = kept(BASE.experience).map((j) => ({ ...j, bullets: kept(j.bullets) }));
   of("exp").forEach((c) => jobs.push({ id: c.id, custom: true, title: pair(c, "title"), org: optional(c, "org"), dates: optional(c, "dates"), flag: optional(c, "flag"), bullets: [] }));
   of("bullet").forEach((c) => {
     const job = jobs.find((j) => j.id === c.parent);
@@ -191,30 +196,29 @@ function applyCustom() {
   CV.experience = jobs;
 
   CV.education = [
-    ...BASE.education,
+    ...kept(BASE.education),
     ...of("edu").map((c) => ({ id: c.id, custom: true, title: pair(c, "title"), org: optional(c, "org"), dates: pair(c, "dates"), detail: pair(c, "detail") })),
   ];
 
   CV.lists = BASE.lists.map((list) => ({
     ...list,
     items: [
-      ...list.items,
+      ...kept(list.items),
       ...of("item").filter((c) => c.list === list.id).map((c) => ({ id: c.id, custom: true, bullets: c.bullets, label: pair(c, "label"), text: pair(c, "text"), dates: optional(c, "dates"), flag: optional(c, "flag") })),
     ],
   }));
 
   CV.languages = {
     ...BASE.languages,
-    items: [...BASE.languages.items, ...of("lang").map((c) => ({ id: c.id, custom: true, text: pair(c, "text"), level: c.level ? DEFAULT_LEVEL : undefined }))],
+    items: [...kept(BASE.languages.items), ...of("lang").map((c) => ({ id: c.id, custom: true, text: pair(c, "text"), level: c.level ? DEFAULT_LEVEL : undefined }))],
   };
 
-  CV.summary = {
-    ...BASE.summary,
-    variants: [
-      ...BASE.summary.variants,
-      ...of("summary").map((c) => ({ id: c.id, custom: true, key: "summary-" + c.id, label: optional(c, "label") || same(shortLabel(c.text)), text: pair(c, "text") })),
-    ],
-  };
+  const variants = [
+    ...kept(BASE.summary.variants),
+    ...of("summary").map((c) => ({ id: c.id, custom: true, key: "summary-" + c.id, label: optional(c, "label") || same(shortLabel(c.text)), text: pair(c, "text") })),
+  ];
+  // Le reste du code suppose qu'il existe toujours un texte de présentation.
+  CV.summary = { ...BASE.summary, variants: variants.length > 0 ? variants : BASE.summary.variants.slice(0, 1) };
 }
 
 // Applique une sauvegarde (progression complète ou configuration) après validation.
@@ -223,10 +227,9 @@ function applySaved(saved) {
   if (!saved || typeof saved !== "object") return false;
   if ((saved.lang !== "fr" && saved.lang !== "en") || !Array.isArray(saved.checked)) return false;
   state.lang = saved.lang;
-  if (saved.custom !== undefined) {
-    state.custom = validCustom(saved.custom, dataContext());
-    applyCustom();
-  }
+  if (saved.deleted !== undefined) state.deleted = new Set(validIds(saved.deleted));
+  if (saved.custom !== undefined) state.custom = validCustom(saved.custom, dataContext());
+  if (saved.deleted !== undefined || saved.custom !== undefined) applyCustom();
   const known = new Set(collectIds(true));
   state.checked = new Set(validIds(saved.checked).filter((id) => known.has(id)));
   // Comme `checked`, remplacé à chaque chargement : une sauvegarde sans `hidden` (ancienne) laisse tout visible.
@@ -243,9 +246,7 @@ function applySaved(saved) {
   state.titleColor = validColor(saved.titleColor, state.titleColor);
   Object.assign(state.contact, validContact(saved.contact));
   if (saved.github !== undefined) state.github = validGithub(saved.github);
-  // Absentes d'une configuration : les photos masquées ne changent alors pas.
-  if (Array.isArray(saved.hiddenPhotos)) state.hiddenPhotos = new Set(validIds(saved.hiddenPhotos).filter((id) => CV.photos.some((p) => p.id === id)));
-  if (CV.photos.some((p) => p.id === saved.photoChoice)) state.photoChoice = saved.photoChoice;
+  if (visiblePhotos().some((p) => p.id === saved.photoChoice)) state.photoChoice = saved.photoChoice;
   if (CV.summary.variants.some((v) => v.id === saved.summaryChoice)) state.summaryChoice = saved.summaryChoice;
   const photo = validPhoto(saved.photo);
   if (photo) state.photo = photo;
@@ -265,16 +266,19 @@ function loadPhoto() {
 }
 
 // Chaque clé est lue séparément : une progression corrompue ne doit pas faire perdre les configurations.
-function loadState() {
+// `shared` : partie partagée lue sur le serveur (voir sync.js), qui remplace celle du navigateur.
+function loadState(shared = null) {
   state.levels = defaultLevels();
   state.edits = validEdits(null);
   state.profileEdits = Object.create(null);
   const saved = readKey(STORAGE_KEY);
-  const restored = applySaved(saved);
+  const restored = applySaved(saved && shared ? { ...saved, ...shared } : saved);
   if (saved !== null && !restored && !backupRaw(STORAGE_KEY, JSON.stringify(saved))) state.blocked.add(STORAGE_KEY);
   loadPhoto();
   state.configs = validConfigs(readKey(CONFIGS_KEY), dataContext());
+  if (!restored && shared) applySaved({ ...fullState(), ...shared }); // premier passage sur cet appareil
   if (!restored) applyProfile("all");
+  if (!visiblePhotos().some((p) => p.id === state.photoChoice)) chooseFirstPhoto();
 }
 
 // --- Liste de tous les ids, pour le profil « Tout » ---
@@ -307,17 +311,21 @@ function applyProfile(key) {
   state.activeProfile = presetProfileId(key);
 }
 
-// Les photos proposées viennent de data.js : on ne peut pas les supprimer depuis le navigateur,
-// seulement les masquer (et les rétablir).
-const visiblePhotos = () => CV.photos.filter((p) => !state.hiddenPhotos.has(p.id));
+// Photos proposées : celles de data.js qui n'ont pas été supprimées, puis celles importées sur le serveur.
+// Préfixe : une photo et un élément du CV pourraient porter le même id.
+const deletedPhotoId = (id) => "photo:" + id;
+const visiblePhotos = () => [...CV.photos.filter((p) => !state.deleted.has(deletedPhotoId(p.id))), ...state.serverPhotos.map(serverPhoto)];
 
-// Si la photo masquée était celle affichée, on passe à la première encore visible (ou aucune).
-function hidePhoto(id) {
-  state.hiddenPhotos.add(id);
-  if (state.photoChoice === id) {
-    const first = visiblePhotos()[0];
-    state.photoChoice = first ? first.id : "";
-  }
+function chooseFirstPhoto() {
+  const first = visiblePhotos()[0];
+  state.photoChoice = first ? first.id : "";
+}
+
+// Supprime une photo proposée. Le fichier d'une photo de data.js reste sur le serveur, mais elle n'est plus proposée.
+async function deletePhoto(photo) {
+  if (photo.server) await deleteServerPhoto(photo.id);
+  else state.deleted.add(deletedPhotoId(photo.id));
+  if (state.photoChoice === photo.id) chooseFirstPhoto();
 }
 
 const isOn = (id) => state.checked.has(id);
@@ -585,14 +593,14 @@ function saveConfig() {
   renderProfiles();
 }
 
-// Remet les éléments ajoutés cochés dans la configuration (et les expériences parentes de leurs puces)
-// qui ont été supprimés depuis son enregistrement.
+// Remet les éléments ajoutés cochés dans la configuration (et les expériences parentes de leurs puces) qui manquent,
+// par exemple après l'import d'une sauvegarde. Un élément supprimé volontairement ne revient pas.
 function restoreCustom(data) {
   const items = data.customItems || [];
   const wanted = new Set(data.checked);
   items.forEach((c) => { if (c.kind === "bullet" && wanted.has(c.id)) wanted.add(c.parent); });
   const have = new Set(state.custom.map((c) => c.id));
-  const missing = items.filter((c) => wanted.has(c.id) && !have.has(c.id));
+  const missing = items.filter((c) => wanted.has(c.id) && !have.has(c.id) && !state.deleted.has(c.id));
   if (missing.length === 0) return;
   state.custom = validCustom([...state.custom, ...missing], dataContext());
   applyCustom();
@@ -674,7 +682,7 @@ function emptyProgress() {
     contact: { address: true, phone: true, email: true, github: true },
     photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "",
     summaryChoice: CV.summary.variants[0].id,
-    hiddenPhotos: [],
+    deleted: [],
   };
 }
 
@@ -700,13 +708,28 @@ async function importBackup(file) {
     if (!backup || backup.app !== "cv-modulaire") throw new Error("format inconnu");
     if (!window.confirm(UI_TEXT.importConfirm[state.lang])) return;
     if (!applyBackup(backup)) throw new Error("progression invalide");
+    sync.replace = true; // l'import peut tout remplacer : le serveur garde l'ancienne version dans sa corbeille
     saveState();
     savePhoto();
     saveConfigs();
     refreshAll();
+    if (state.photo && sync.mode !== "off") await sendImportedPhoto();
   } catch (err) {
     console.warn("Import de sauvegarde impossible :", err);
     notify(UI_TEXT.importError[state.lang], true);
+  }
+}
+
+// Photo contenue dans une sauvegarde : si l'envoi échoue, elle reste dans ce navigateur, et on le dit.
+async function sendImportedPhoto() {
+  try {
+    await uploadPhoto(state.photo);
+    savePhoto();
+    saveState();
+    refreshAll();
+  } catch (err) {
+    console.warn("Envoi de la photo importée impossible :", err);
+    notify(UI_TEXT.photoKeptLocal[state.lang], true);
   }
 }
 
@@ -852,36 +875,97 @@ function addCustom(entry) {
   return true;
 }
 
-function removeCustom(id) {
-  if (!window.confirm(UI_TEXT.removeConfirm[state.lang])) return;
-  const removed = state.custom.filter((c) => c.id === id || c.parent === id).map((c) => c.id);
-  state.custom = state.custom.filter((c) => !removed.includes(c.id));
-  applyCustom();
-  removed.forEach((gone) => {
-    state.checked.delete(gone);
-    state.hidden.forEach((lineId) => { if (lineId.startsWith(gone + "-")) state.hidden.delete(lineId); });
-    delete state.levels[gone];
-    ["fr", "en"].forEach((lang) => {
-      Object.keys(state.edits[lang]).filter((key) => key === gone || key.startsWith(gone + ":")).forEach((key) => delete state.edits[lang][key]);
-      Object.keys(state.profileEdits).forEach((id) => {
-        Object.keys(state.profileEdits[id][lang]).filter((key) => key === gone || key.startsWith(gone + ":")).forEach((key) => dropProfileEdit(id, lang, key));
+// Retire les textes modifiés d'un élément, dans tous les profils ; renvoie de quoi les remettre.
+function takeEdits(id) {
+  const taken = [];
+  const mine = (key) => key === id || key.startsWith(id + ":");
+  ["fr", "en"].forEach((lang) => {
+    Object.keys(state.edits[lang]).filter(mine).forEach((key) => {
+      taken.push({ lang, key, text: state.edits[lang][key] });
+      delete state.edits[lang][key];
+    });
+    Object.keys(state.profileEdits).forEach((profile) => {
+      Object.keys(state.profileEdits[profile][lang]).filter(mine).forEach((key) => {
+        taken.push({ profile, lang, key, text: state.profileEdits[profile][lang][key] });
+        dropProfileEdit(profile, lang, key);
       });
     });
   });
-  if (!CV.summary.variants.some((v) => v.id === state.summaryChoice)) state.summaryChoice = CV.summary.variants[0].id;
-  saveState();
-  renderControls();
-  renderCV();
+  return taken;
 }
 
-// Bouton « Supprimer », seulement sur les éléments ajoutés (les données d'origine se décochent).
-// Le nom de l'élément est dans le nom accessible : sinon tous les boutons s'appellent « Supprimer ».
+function putEdits(taken) {
+  taken.forEach(({ profile, lang, key, text }) => {
+    if (!profile) state.edits[lang][key] = text;
+    else {
+      if (!state.profileEdits[profile]) state.profileEdits[profile] = validEdits(null);
+      state.profileEdits[profile][lang][key] = text;
+    }
+  });
+}
+
+// Supprime un élément, d'origine ou ajouté, avec les puces ajoutées dessous. Renvoie une fonction qui annule.
+// Les données d'origine sont dans data.js, que le site ne peut pas réécrire : on retient l'id dans state.deleted.
+// L'id d'un élément ajouté y va aussi, pour qu'un ancien profil ne le fasse pas revenir (restoreCustom).
+function removeItem(id) {
+  const entries = state.custom.filter((c) => c.id === id || c.parent === id);
+  const removed = [...new Set([id, ...entries.map((c) => c.id)])];
+  const wasChecked = removed.filter(isOn);
+  const lines = [...state.hidden].filter((lineId) => removed.some((gone) => lineId.startsWith(gone + "-")));
+  const levels = Object.fromEntries(removed.filter((gone) => gone in state.levels).map((gone) => [gone, state.levels[gone]]));
+  // Le texte d'une présentation est enregistré sous sa clé (`key`), pas sous son id.
+  const variant = CV.summary.variants.find((v) => v.id === id);
+  const edits = [...removed, ...(variant ? [variant.key] : [])].flatMap(takeEdits);
+  const summaryChoice = state.summaryChoice;
+
+  state.custom = state.custom.filter((c) => !removed.includes(c.id));
+  removed.forEach((gone) => {
+    state.deleted.add(gone);
+    state.checked.delete(gone);
+    delete state.levels[gone];
+  });
+  lines.forEach((lineId) => state.hidden.delete(lineId));
+  applyCustom();
+  if (!CV.summary.variants.some((v) => v.id === state.summaryChoice)) state.summaryChoice = CV.summary.variants[0].id;
+
+  return () => {
+    removed.forEach((gone) => state.deleted.delete(gone));
+    state.custom = [...state.custom, ...entries];
+    applyCustom();
+    wasChecked.forEach((gone) => state.checked.add(gone));
+    lines.forEach((lineId) => state.hidden.add(lineId));
+    Object.assign(state.levels, levels);
+    putEdits(edits);
+    if (removed.includes(summaryChoice)) state.summaryChoice = summaryChoice;
+  };
+}
+
+function confirmRemove(id, name) {
+  if (!window.confirm(UI_TEXT.removeConfirm[state.lang].replace("{name}", () => shortLabel(name, 60)))) return;
+  const undo = removeItem(id);
+  const refresh = () => {
+    saveState();
+    renderControls();
+    renderCV();
+    renderProfileEdits();
+  };
+  refresh();
+  showUndoToast(UI_TEXT.removed[state.lang].replace("{name}", () => shortLabel(name, 30)), () => {
+    undo();
+    refresh();
+  });
+}
+
+// Bouton « × » de chaque élément. Le nom de l'élément est dans le nom accessible : sinon tous les boutons s'appellent « Supprimer ».
 function removeButton(id, name) {
-  const label = UI_TEXT.remove[state.lang];
-  return chip(label, (event) => {
-    event.preventDefault();
-    removeCustom(id);
-  }, { label: label + " : " + name });
+  const button = el("button", "remove", "×");
+  button.type = "button";
+  button.setAttribute("aria-label", UI_TEXT.remove[state.lang] + " : " + name);
+  button.addEventListener("click", (event) => {
+    event.preventDefault(); // le bouton est dans le <label> : sans cela, le clic changerait aussi la case
+    confirmRemove(id, name);
+  });
+  return button;
 }
 
 // Formulaire repliable. `key` identifie le formulaire quand le panneau est reconstruit.
@@ -990,6 +1074,7 @@ function photoError(code) {
 function photoErrorText(err) {
   if (err.code === "type") return UI_TEXT.photoType[state.lang];
   if (err.code === "size") return UI_TEXT.photoSize[state.lang].replace("{mb}", String(MAX_PHOTO_FILE_BYTES / (1024 * 1024)));
+  if (err.status || err.name === "TypeError" || err.name === "TimeoutError") return UI_TEXT.photoServer[state.lang];
   return UI_TEXT.photoError[state.lang];
 }
 
@@ -1217,11 +1302,12 @@ function photoControls() {
     try {
       const photo = await readPhoto(file.files[0]);
       if (photo) {
-        state.photo = photo;
+        if (sync.mode === "off") state.photo = photo;
+        else await uploadPhoto(photo);
         savePhoto();
         saveState();
+        renderControls(); // une photo du serveur s'ajoute à la liste
         renderCV();
-        syncControls();
       }
     } catch (err) {
       console.warn("Import de photo impossible :", err);
@@ -1248,7 +1334,7 @@ function photoControls() {
   onSync(() => { imported.hidden = !state.photo; });
   choices.appendChild(imported);
 
-  // Photos fournies : en choisir une remplace la photo importée ; le × la masque seulement (fichier sur le serveur).
+  // Photos fournies : en choisir une remplace la photo importée dans ce navigateur.
   visiblePhotos().forEach((photo) => {
     const name = t(photo.label);
     const select = chip(name, () => {
@@ -1259,21 +1345,20 @@ function photoControls() {
       renderCV();
       syncControls();
     }, { disabled: noPhoto, pressed: () => !state.photo && state.photoChoice === photo.id });
-    choices.appendChild(withDelete(select, name, () => {
-      hidePhoto(photo.id);
+    choices.appendChild(withDelete(select, name, async () => {
+      if (!window.confirm(UI_TEXT.removeConfirm[state.lang].replace("{name}", () => name))) return;
+      try {
+        await deletePhoto(photo);
+      } catch (err) {
+        console.warn("Suppression de la photo impossible :", err);
+        message.textContent = UI_TEXT.photoServer[state.lang];
+        return;
+      }
       saveState();
       renderControls();
       renderCV();
     }));
   });
-  if (state.hiddenPhotos.size > 0) {
-    actions.appendChild(chip(UI_TEXT.photosRestore[state.lang], () => {
-      state.hiddenPhotos.clear();
-      saveState();
-      renderControls();
-      renderCV();
-    }));
-  }
   box.append(el("p", "label", UI_TEXT.photoChoices[state.lang]), choices, actions, message);
   return box;
 }
@@ -1328,13 +1413,15 @@ function summaryControls() {
   summary.appendChild(itemCheckbox(CV.summary.id, UI_TEXT.sections.summary[state.lang]));
   const variants = el("div", "options");
   CV.summary.variants.forEach((variant) => {
-    variants.appendChild(chip(t(variant.label), () => {
+    const choose = chip(t(variant.label), () => {
       state.summaryChoice = variant.id;
       saveState();
       renderCV();
       syncControls();
-    }, { disabled: () => !isOn(CV.summary.id), pressed: () => state.summaryChoice === variant.id }));
-    if (variant.custom) variants.appendChild(removeButton(variant.id, t(variant.label)));
+    }, { disabled: () => !isOn(CV.summary.id), pressed: () => state.summaryChoice === variant.id });
+    // Il doit toujours rester un texte de présentation : le dernier n'a pas de ×.
+    const removable = CV.summary.variants.length > 1;
+    variants.appendChild(removable ? withDelete(choose, t(variant.label), () => confirmRemove(variant.id, t(variant.label))) : choose);
   });
   summary.append(el("p", "label", UI_TEXT.summaryText[state.lang]), variants);
   const fields = [{ ...FIELD("variantLabel", true), name: "label" }, { ...FIELD("summaryText", true, "long", true), name: "text" }];
@@ -1347,11 +1434,11 @@ function experienceControls() {
   const exp = group(UI_TEXT.sections.experience[state.lang]);
   CV.experience.forEach((job) => {
     const jobBox = itemCheckbox(job.id, t(job.title), { className: "parent", flag: job.flag });
-    if (job.custom) jobBox.appendChild(removeButton(job.id, t(job.title)));
+    jobBox.appendChild(removeButton(job.id, t(job.title)));
     exp.appendChild(jobBox);
     job.bullets.forEach((b) => {
       const box = itemCheckbox(b.id, t(b.text), { className: "child", enabled: () => isOn(job.id) });
-      if (b.custom) box.appendChild(removeButton(b.id, t(b.text)));
+      box.appendChild(removeButton(b.id, t(b.text)));
       exp.appendChild(box);
     });
     exp.appendChild(addForm("bullet-" + job.id, UI_TEXT.addBullet[state.lang], [{ ...FIELD("bulletText", true, "long"), name: "text" }], (v) => addCustom({ kind: "bullet", parent: job.id, text: v.text }), UI_TEXT.singleLineHint[state.lang]));
@@ -1364,7 +1451,7 @@ function educationControls() {
   const edu = group(UI_TEXT.sections.education[state.lang]);
   CV.education.forEach((e) => {
     const box = itemCheckbox(e.id, t(e.title));
-    if (e.custom) box.appendChild(removeButton(e.id, t(e.title)));
+    box.appendChild(removeButton(e.id, t(e.title)));
     edu.appendChild(box);
   });
   edu.appendChild(addForm("edu", UI_TEXT.add[state.lang], [FIELD("title", true), FIELD("org"), FIELD("dates"), FIELD("detail", false, "long")], (v) => addCustom({ kind: "edu", ...v }), UI_TEXT.addHint[state.lang]));
@@ -1375,7 +1462,7 @@ function listControls(list) {
   const box = group(t(list.title));
   list.items.forEach((item) => {
     const itemBox = itemCheckbox(item.id, t(item.label), { flag: item.flag });
-    if (item.custom) itemBox.appendChild(removeButton(item.id, t(item.label)));
+    itemBox.appendChild(removeButton(item.id, t(item.label)));
     box.appendChild(itemBox);
     // Une case par ligne (cochée = visible) : on masque une ligne sans toucher aux autres.
     const lines = t(item.text).split("\n");
@@ -1401,7 +1488,7 @@ function languageControls() {
   langs.appendChild(itemCheckbox(CV.languages.id, t(CV.labels.languages), { className: "parent" }));
   CV.languages.items.forEach((l) => {
     const box = itemCheckbox(l.id, t(l.text), { className: "child", enabled });
-    if (l.custom) box.appendChild(removeButton(l.id, t(l.text)));
+    box.appendChild(removeButton(l.id, t(l.text)));
     langs.appendChild(box);
     if (l.level) langs.appendChild(levelSlider(l, () => enabled() && isOn(l.id)));
   });
@@ -1772,9 +1859,9 @@ function showFatal(message) {
   document.body.prepend(box);
 }
 
-function init() {
+async function init() {
   try {
-    loadState();
+    startSync(await connectServer());
     document.querySelectorAll("[data-lang]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.lang = btn.dataset.lang;
@@ -1787,6 +1874,8 @@ function init() {
     });
     setupEditing();
     setupConfigs();
+    document.addEventListener("visibilitychange", refreshFromServer);
+    window.addEventListener("focus", refreshFromServer);
     // Demande au navigateur de ne pas effacer la progression quand il manque de place.
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     document.getElementById("export-btn").addEventListener("click", () => window.print());
