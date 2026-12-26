@@ -372,6 +372,24 @@ test("cropRect : le zoom est borné entre 1 et le maximum", () => {
   same(cropRect(400, 400, 1, 99, 200, 200).w, 400 / PHOTO_MAX_ZOOM);
 });
 
+test("nearestFormat : format de départ proche de l'image, jamais rond", () => {
+  same([600 / 800, 1200 / 1600, 1, 1600 / 1200, 9 / 16, 3].map((ratio) => nearestFormat(ratio).id), ["portrait", "portrait", "square", "landscape", "portrait", "landscape"]);
+});
+
+test("photoSize : même surface pour tous les formats, proportions gardées", () => {
+  same(photoSize(3 / 4), { w: 36, h: 48 });
+  PHOTO_FORMATS.forEach(({ ratio }) => {
+    const { w, h } = photoSize(ratio);
+    assert(Math.abs(w * h - PHOTO_AREA_MM2) < 1e-6, "surface constante");
+    assert(Math.abs(w / h - ratio) < 1e-6, "pas de déformation");
+  });
+});
+
+test("photoSize : un format extrême est borné", () => {
+  same(photoSize(10), photoSize(PHOTO_RATIO_MAX));
+  same(photoSize(0.1), photoSize(PHOTO_RATIO_MIN));
+});
+
 // --- Photos masquées ---
 test("une ancienne sauvegarde avec des profils masqués se charge, et le masquage est oublié", () => {
   const storage = fakeStorage();

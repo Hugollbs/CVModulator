@@ -19,12 +19,19 @@ const PHOTO_KEY = "cv-modulaire-photo-v1"; // la photo a sa propre clé : inutil
 
 const PHOTO_MAX_SIDE = 800; // px : réduit la photo importée pour tenir dans le stockage local
 const PHOTO_QUALITY = 0.85;
-// Formats proposés au recadrage (largeur / hauteur). « landscape » reprend l'ancien cadre de 56 × 49 mm.
+// Formats proposés au recadrage (largeur / hauteur). « round » : disque découpé dans un carré, coins blancs.
 const PHOTO_FORMATS = [
   { id: "landscape", ratio: 56 / 49, label: "formatLandscape" },
   { id: "square", ratio: 1, label: "formatSquare" },
   { id: "portrait", ratio: 3 / 4, label: "formatPortrait" },
+  { id: "round", ratio: 1, label: "formatRound", round: true },
 ];
+const PHOTO_BACKGROUND = "#fff"; // couleur de la page : visible sous une image transparente et autour d'une photo ronde
+const PHOTO_HEAD_BIAS = 0.15; // part de la hauteur en trop retirée en haut (le reste en bas) : le visage est rarement au centre
+// Taille de la photo dans le CV : même surface pour tous les formats (celle d'une photo d'identité de 36 × 48 mm).
+const PHOTO_AREA_MM2 = 36 * 48;
+const PHOTO_RATIO_MIN = 0.6; // formats extrêmes : au-delà, l'image est rognée par object-fit (style.css)
+const PHOTO_RATIO_MAX = 1.6;
 const PHOTO_MAX_ZOOM = 4;
 const CROP_PREVIEW_HEIGHT = 300; // px : hauteur de l'aperçu dans la fenêtre de recadrage
 const CROP_KEY_STEP = 0.03; // part de la zone déplacée à chaque flèche du clavier
@@ -998,12 +1005,33 @@ function cropRect(imgW, imgH, ratio, zoom, centerX, centerY) {
   return { x, y, w, h };
 }
 
-// Importe une photo : décodage, recadrage par l'utilisateur, puis ré-encodage.
+// Format proposé le plus proche de celui de l'image. On compare les logarithmes : 2:1 et 1:2 sont aussi loin du carré.
+function nearestFormat(ratio) {
+  const distance = (format) => Math.abs(Math.log(format.ratio / ratio));
+  return PHOTO_FORMATS.filter((f) => !f.round).reduce((best, f) => (distance(f) < distance(best) ? f : best));
+}
+
+// Largeur et hauteur de la photo dans le CV, en mm, pour un format donné (largeur / hauteur), à surface constante :
+// w × h = surface et w / h = ratio, donc w = √(surface × ratio) et h = √(surface / ratio).
+function photoSize(ratio) {
+  const r = clamp(ratio, PHOTO_RATIO_MIN, PHOTO_RATIO_MAX);
+  return { w: Math.sqrt(PHOTO_AREA_MM2 * r), h: Math.sqrt(PHOTO_AREA_MM2 / r) };
+}
+
+// Recadrage par l'utilisateur, puis ré-encodage.
 // Renvoie la data URL JPEG, ou null si l'utilisateur a annulé le recadrage.
-async function readPhoto(file) {
-  const img = await loadImage(file);
-  const rect = await openCropper(img);
-  return rect ? exportCrop(img, rect) : null;
+async function cropPhoto(img) {
+  const crop = await openCropper(img);
+  return crop ? exportCrop(img, crop.rect, crop.round) : null;
+}
+
+function decodeImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(photoError("unreadable"));
+    img.src = src;
+  });
 }
 
 function loadImage(file) {
@@ -1016,40 +1044,46 @@ function loadImage(file) {
     // puisque c'est déjà la forme de la photo enregistrée.
     const reader = new FileReader();
     reader.onerror = () => reject(photoError("unreadable"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(photoError("unreadable"));
-      img.src = reader.result;
-    };
+    reader.onload = () => resolve(decodeImage(reader.result));
     reader.readAsDataURL(file);
   });
 }
 
 // Découpe la zone choisie, la réduit et la renvoie en data URL JPEG. Le passage par un canvas ré-encode
-// l'image : ce qu'on stocke est toujours un JPEG que l'on a produit nous-mêmes.
-function exportCrop(img, rect) {
+// l'image : ce qu'on stocke est toujours un JPEG que l'on a produit nous-mêmes. Le JPEG n'a pas de transparence :
+// sans fond peint d'abord, une photo détourée (PNG) ressortirait sur du noir.
+function exportCrop(img, rect, round) {
   const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(rect.w, rect.h));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(rect.w * scale);
   canvas.height = Math.round(rect.h * scale);
-  canvas.getContext("2d").drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, canvas.width, canvas.height);
+  const context = canvas.getContext("2d");
+  context.fillStyle = PHOTO_BACKGROUND;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  if (round) {
+    context.beginPath();
+    context.arc(canvas.width / 2, canvas.height / 2, canvas.width / 2, 0, 2 * Math.PI);
+    context.clip();
+  }
+  context.imageSmoothingQuality = "high"; // grande photo très réduite : évite les contours en escalier
+  context.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, canvas.width, canvas.height);
   const result = validPhoto(canvas.toDataURL("image/jpeg", PHOTO_QUALITY));
   if (!result) throw photoError("size");
   return result;
 }
 
 // Fenêtre modale de recadrage : format, zoom, déplacement à la souris / au doigt / aux flèches.
-// Renvoie (promesse) la zone choisie, ou null si l'utilisateur annule (bouton ou touche Échap).
+// Renvoie (promesse) { rect, round } (zone choisie, photo ronde ou non), ou null si l'utilisateur annule (bouton ou Échap).
 function openCropper(img) {
   return new Promise((resolve) => {
     const lang = state.lang;
     const imgW = img.naturalWidth;
     const imgH = img.naturalHeight;
-    let format = PHOTO_FORMATS[0];
+    let format = nearestFormat(imgW / imgH);
     let zoom = 1;
-    let centerX = imgW / 2;
-    let centerY = imgH / 2;
+    let centerX = 0;
+    let centerY = 0;
+    let moved = false; // tant que l'utilisateur n'a rien déplacé, chaque format repart du cadrage conseillé
     let result = null;
 
     const dialog = el("dialog", "crop-dialog");
@@ -1063,6 +1097,13 @@ function openCropper(img) {
     canvas.setAttribute("aria-label", UI_TEXT.cropFrame[lang]);
     const current = () => cropRect(imgW, imgH, format.ratio, zoom, centerX, centerY);
 
+    // Cadrage conseillé : centré en largeur, et plutôt vers le haut en hauteur pour ne pas couper la tête.
+    function resetCenter() {
+      const { h } = cropRect(imgW, imgH, format.ratio, 1, 0, 0);
+      centerX = imgW / 2;
+      centerY = h / 2 + (imgH - h) * PHOTO_HEAD_BIAS;
+    }
+
     function draw() {
       const rect = current();
       // On garde le centre réellement utilisé : sinon, en tirant au-delà du bord, l'écart s'accumulerait
@@ -1074,12 +1115,16 @@ function openCropper(img) {
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(CROP_PREVIEW_HEIGHT * dpr);
       canvas.style.width = cssW + "px"; // la hauteur suit (height: auto) : pas de déformation si l'écran est étroit
-      canvas.getContext("2d").drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, canvas.width, canvas.height);
+      canvas.classList.toggle("round", Boolean(format.round));
+      const context = canvas.getContext("2d");
+      context.imageSmoothingQuality = "high";
+      context.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, canvas.width, canvas.height);
     }
 
     // Déplacer l'aperçu d'un pixel écran revient à déplacer la zone de (largeur de la zone / largeur affichée)
     // pixels de l'image, dans le sens inverse : on tire l'image, pas le cadre.
     function moveBy(dx, dy) {
+      moved = true;
       const scale = current().w / canvas.clientWidth;
       centerX -= dx * scale;
       centerY -= dy * scale;
@@ -1116,6 +1161,7 @@ function openCropper(img) {
       btn.setAttribute("aria-pressed", String(f === format));
       btn.addEventListener("click", () => {
         format = f;
+        if (!moved) resetCenter();
         formatButtons.forEach((b, i) => b.setAttribute("aria-pressed", String(PHOTO_FORMATS[i] === format)));
         draw();
       });
@@ -1143,7 +1189,7 @@ function openCropper(img) {
     const confirm = el("button", "primary", UI_TEXT.cropConfirm[lang]);
     confirm.type = "button";
     confirm.addEventListener("click", () => {
-      result = current();
+      result = { rect: current(), round: Boolean(format.round) };
       dialog.close();
     });
     buttons.append(cancel, confirm);
@@ -1159,6 +1205,7 @@ function openCropper(img) {
     dialog.append(title, el("p", "hint", UI_TEXT.cropHint[lang]), formats, stage, zoomLabel, buttons);
     document.body.appendChild(dialog);
     dialog.showModal();
+    resetCenter();
     draw();
     canvas.focus();
   });
@@ -1199,28 +1246,39 @@ function photoControls() {
   file.type = "file";
   file.accept = PHOTO_TYPES.join(",");
   file.hidden = true;
-  file.addEventListener("change", async () => {
+  // Recadre l'image fournie par `load` (promesse), puis l'enregistre comme nouvelle photo.
+  let adding = false; // un double clic pendant le chargement ouvrirait deux fenêtres
+  const addPhoto = async (load) => {
+    if (adding) return;
+    adding = true;
     message.textContent = "";
-    if (!file.files[0]) return;
     try {
-      const photo = await readPhoto(file.files[0]);
-      if (photo) {
-        if (sync.mode === "off") state.photo = photo;
-        else await uploadPhoto(photo);
-        savePhoto();
-        saveState();
-        renderControls(); // une photo du serveur s'ajoute à la liste
-        renderCV();
-      }
+      const photo = await cropPhoto(await load());
+      if (!photo) return;
+      if (sync.mode === "off") state.photo = photo;
+      else await uploadPhoto(photo);
+      savePhoto();
+      saveState();
+      renderControls(); // une photo du serveur s'ajoute à la liste
+      renderCV();
     } catch (err) {
-      console.warn("Import de photo impossible :", err);
+      console.warn("Import ou recadrage de photo impossible :", err);
       message.textContent = photoErrorText(err);
+    } finally {
+      adding = false;
     }
+  };
+  file.addEventListener("change", async () => {
+    if (file.files[0]) await addPhoto(() => loadImage(file.files[0]));
     file.value = "";
   });
   const noPhoto = () => !state.showPhoto;
   const actions = el("div", "photo-actions");
-  actions.append(chip(UI_TEXT.importPhoto[state.lang], () => file.click(), { disabled: noPhoto }), file);
+  actions.append(
+    chip(UI_TEXT.importPhoto[state.lang], () => file.click(), { disabled: noPhoto }),
+    chip(UI_TEXT.recropPhoto[state.lang], () => addPhoto(() => decodeImage(currentPhotoSrc())), { disabled: () => noPhoto() || !currentPhotoSrc() }),
+    file,
+  );
 
   // Photo importée : toujours celle affichée quand elle existe (choisir une photo fournie l'efface).
   // Ce n'est pas une action, d'où un simple libellé ; le × l'efface définitivement de ce navigateur.
@@ -1482,9 +1540,23 @@ function entryRow(item) {
   return row(editable("span", "", item.id + ":title", t(item.title), "title"), datesNode(item.id + ":dates", item.dates ? t(item.dates) : ""), orgInline(item));
 }
 
+// Adresse de la photo choisie : celle importée dans ce navigateur, sinon la photo proposée sélectionnée.
+function currentPhotoSrc() {
+  const provided = visiblePhotos().find((p) => p.id === state.photoChoice);
+  return state.photo || (provided ? provided.src : "");
+}
+
+// Le format d'une image n'est connu qu'une fois chargée. Le CV étant reconstruit à chaque changement, on retient
+// celui de la dernière photo : sinon elle changerait brièvement de taille à chaque case cochée.
+let lastPhoto = { src: "", ratio: 0 };
+function sizePhoto(photo, ratio) {
+  const { w, h } = photoSize(ratio);
+  photo.style.setProperty("--photo-w", w.toFixed(1) + "mm");
+  photo.style.setProperty("--photo-h", h.toFixed(1) + "mm");
+}
+
 function renderHeader(cv) {
-  const providedPhoto = visiblePhotos().find((p) => p.id === state.photoChoice);
-  const photoSrc = state.photo || (providedPhoto && providedPhoto.src);
+  const photoSrc = currentPhotoSrc();
   const showPhoto = state.showPhoto && Boolean(photoSrc);
   const header = el("header", "cv-header");
   const identity = el("div", "identity");
@@ -1504,7 +1576,12 @@ function renderHeader(cv) {
     const photo = el("img", "photo");
     photo.src = photoSrc;
     photo.alt = name;
-    photo.addEventListener("load", refitPage); // sa largeur, donc les retours à la ligne, n'est connue qu'une fois chargée
+    if (lastPhoto.src === photoSrc) sizePhoto(photo, lastPhoto.ratio);
+    photo.addEventListener("load", () => {
+      lastPhoto = { src: photoSrc, ratio: photo.naturalWidth / photo.naturalHeight };
+      sizePhoto(photo, lastPhoto.ratio);
+      refitPage(); // la taille de la photo change les retours à la ligne
+    });
     header.appendChild(photo);
   }
   header.appendChild(identity);
@@ -1513,6 +1590,23 @@ function renderHeader(cv) {
     header.appendChild(editable("p", "summary", variant.key, t(variant.text), "summary"));
   }
   cv.appendChild(header);
+}
+
+// Groupe le titre d'une section avec son premier élément (.keep, voir style.css) : ils restent sur la même page du PDF.
+// Safari ignore « break-after: avoid » sur le titre. Une liste est donc coupée en deux : la première ligne, puis le reste.
+function keepTitleWithFirst(section) {
+  const [title, first] = section.children;
+  const keep = el("div", "keep");
+  section.prepend(keep);
+  keep.append(title);
+  if (first.tagName === "UL") {
+    const start = el("ul", first.className);
+    start.appendChild(first.firstElementChild);
+    keep.appendChild(start);
+    if (first.children.length === 0) first.remove();
+  } else {
+    keep.appendChild(first);
+  }
 }
 
 function renderExperience(cv) {
@@ -1623,6 +1717,7 @@ function renderCV() {
   renderEducation(cv);
   renderLists(cv, CV.lists.map((l) => l.id).filter((id) => id !== "tech"));
   renderExtra(cv);
+  cv.querySelectorAll(".cv-section").forEach(keepTitleWithFirst);
   fitOnePage(cv);
   updateQuality();
 }
@@ -1714,16 +1809,32 @@ function updateQuality() {
   box.appendChild(list);
 }
 
-// Réduit le CV (zoom) jusqu'à ce qu'il tienne sur un A4. La largeur est agrandie d'autant
-// pour que la page garde 210 mm à l'écran et à l'impression.
+// Fait tenir le CV sur un A4, en deux temps : on resserre d'abord les espaces et la photo (--tight, de 0 à 1,
+// voir style.css), ce qui garde la taille du texte ; on ne réduit tout (zoom --fit) que si cela ne suffit pas.
+// La largeur est agrandie d'autant pour que la page garde 210 mm à l'écran et à l'impression.
 // Recherche dichotomique : environ 6 mesures au lieu d'une vingtaine de reflows.
+// Marges du PDF. Sur une page, elles viennent de .page. Sur plusieurs, elles doivent se répéter en haut de chaque page :
+// c'est le rôle de @page, qui ne peut pas dépendre d'une classe (Safari ignore les pages nommées).
+const MULTI_PAGE_RULE = "@page { margin: 13mm 0; }";
+let pageRules = null;
+function setPageMargins(onePage) {
+  if (!pageRules) {
+    pageRules = new CSSStyleSheet(); // et non une balise <style>, que la CSP du site peut interdire
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageRules];
+  }
+  pageRules.replaceSync(onePage ? "" : MULTI_PAGE_RULE);
+}
+
+const TIGHT_STEPS = [0, 0.25, 0.5, 0.75, 1];
 const FIT_MIN = 0.5;
 const FIT_PRECISION = 0.01;
 const FIT_MARGIN_PX = 2; // marge de sécurité : une page imprimée arrondit autrement qu'à l'écran
 function fitOnePage(cv) {
   cv.style.setProperty("--cv-title", state.titleColor);
   cv.classList.toggle("one-page", state.onePage);
+  setPageMargins(state.onePage);
   cv.style.setProperty("--fit", "1");
+  cv.style.setProperty("--tight", "0");
   const warning = document.getElementById("fit-warning");
   warning.textContent = "";
   if (!state.onePage) return;
@@ -1734,7 +1845,12 @@ function fitOnePage(cv) {
     cv.style.setProperty("--fit", String(fit));
     return cv.scrollHeight * fit <= limit;
   };
-  if (fits(1)) {
+  // Le plus petit resserrement qui suffit ; s'il n'y en a pas, on reste au dernier (1) et on réduit.
+  const fitsTightened = TIGHT_STEPS.some((tight) => {
+    cv.style.setProperty("--tight", String(tight));
+    return fits(1);
+  });
+  if (fitsTightened) {
     cv.style.removeProperty("min-height");
     return;
   }

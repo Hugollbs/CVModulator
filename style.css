@@ -80,40 +80,42 @@ body {
    lignes restantes) portent sur la fenêtre au lieu du contenu. */
 .preview { padding: 32px; display: flex; justify-content: center; align-items: flex-start; background: var(--ivory-medium); }
 
+/* Les espaces dépendent de --tight (0 = aérés, 1 = serrés), réglé par fitOnePage : « tenir sur une page » resserre
+   d'abord la page, sans toucher à la taille du texte. */
 .page {
+  --tight: 0;
   flex-shrink: 0; /* garde la largeur A4 sur petit écran (l'aperçu défile) : mêmes retours à la ligne que le PDF */
   width: 210mm;
   min-height: 297mm;
-  padding: 13mm 15mm;
+  padding: calc(13mm - 3mm * var(--tight)) calc(15mm - 2mm * var(--tight));
   background: #fff;
   box-shadow: 0 1px 3px rgba(20, 20, 19, 0.12), 0 12px 32px rgba(20, 20, 19, 0.08);
   font-family: var(--sans);
   font-size: 10pt;
-  line-height: 1.35;
+  line-height: calc(1.35 - 0.1 * var(--tight));
   color: #000;
 }
 
 /* Mise en page du CV d'origine : photo à droite, filets violets entre les sections.
    La photo flotte : l'identité puis la présentation s'écoulent à sa gauche, et le texte reprend toute la largeur
    sous elle. flow-root fait englober la photo par l'en-tête, pour que le filet de la section suivante passe dessous. */
-.cv-header { display: flow-root; padding-bottom: 4mm; }
+.cv-header { display: flow-root; padding-bottom: calc(4mm - 2mm * var(--tight)); }
 .identity { text-align: left; }
 .identity h1 { margin: 0 0 1.5mm; font-size: 24pt; font-weight: 700; letter-spacing: -0.01em; line-height: 1.1; }
 .contact { margin: 0; font-size: 9.5pt; color: var(--cv-muted); }
-/* Hauteur fixe, largeur déduite du format de l'image : une photo verticale reste aussi haute qu'une photo
-   paysage, mais plus étroite, et laisse plus de place au texte. Les bornes limitent les formats extrêmes
-   (rognés au centre par object-fit dans ce cas seulement). */
-.photo { float: right; height: 48mm; width: auto; min-width: 30mm; max-width: 60mm; object-fit: cover; margin: 0 0 3mm 6mm; }
+/* Taille calculée par photoSize (app.js) : même surface pour tous les formats. Un format extrême est rogné par
+   object-fit, plutôt par le bas que par le haut (object-position) pour garder le visage. */
+.photo { float: right; width: calc(var(--photo-w, 36mm) * (1 - 0.16 * var(--tight))); height: calc(var(--photo-h, 48mm) * (1 - 0.16 * var(--tight))); object-fit: cover; object-position: 50% 15%; margin: 0 0 calc(3mm - 1mm * var(--tight)) 6mm; }
 
 /* text-wrap: pretty évite un mot seul sur la dernière ligne (ignoré sans risque par les navigateurs qui ne le gèrent pas) */
 .summary { margin: 3mm 0 0; text-align: left; text-wrap: pretty; }
 
 /* Titre de section en petites capitales espacées, filet fin juste dessous (convention des CV) */
-.cv-section { margin-top: 5mm; }
+.cv-section { margin-top: calc(5mm - 2mm * var(--tight)); }
 .cv-header + .cv-section { margin-top: 0; }
 .cv-section h2 {
-  margin: 0 0 2.5mm;
-  padding-bottom: 1mm;
+  margin: 0 0 calc(2.5mm - 0.9mm * var(--tight));
+  padding-bottom: calc(1mm - 0.4mm * var(--tight));
   border-bottom: 0.3mm solid var(--cv-title);
   font-size: 11pt;
   font-weight: 700;
@@ -122,8 +124,9 @@ body {
   color: var(--cv-title);
 }
 
-.entry { margin-bottom: 3mm; break-inside: avoid; }
-.entry:last-child { margin-bottom: 0; }
+.entry { margin-bottom: calc(3mm - 1mm * var(--tight)); break-inside: avoid; }
+.keep { break-inside: avoid; } /* titre de section et son premier élément, voir keepTitleWithFirst (app.js) */
+.cv-section > .entry:last-child, .keep:last-child > .entry { margin-bottom: 0; }
 .row { display: flex; justify-content: space-between; gap: 8mm; align-items: baseline; }
 .row h4 { margin: 0; font-size: 1em; font-weight: 600; }
 /* Chiffres de même largeur : les années s'alignent sur le bord droit d'une ligne à l'autre */
@@ -135,8 +138,11 @@ body {
 .entry li { margin: 0.3mm 0; }
 .detail { margin: 0; }
 .extra { margin: 0; padding-left: 5mm; }
-.extra li { margin-bottom: 1.2mm; }
-.extra li:last-child { margin-bottom: 0; }
+/* Un élément suivi de sous-puces s'écarte plus du suivant que ses sous-puces entre elles : on voit ce qui va ensemble */
+.extra > li { margin-bottom: calc(1.2mm - 0.4mm * var(--tight)); }
+.extra > li:has(> .sub) { margin-bottom: calc(2.2mm - 1mm * var(--tight)); }
+.cv-section > .extra:last-child > li:last-child, .keep:last-child > .extra > li { margin-bottom: 0; }
+.sub li { margin: 0.3mm 0; }
 
 /* ---------- Petits écrans ---------- */
 /* 1240 px = panneau (380) + page A4 (794) + marges (64) : en dessous, les deux ne tiennent plus côte à côte. */
@@ -149,14 +155,11 @@ body {
 /* ---------- Export PDF : seul le CV est imprimé, en A4 ---------- */
 @page { size: A4; margin: 0; }
 
-/* Sans « tenir sur une page », le CV peut couvrir plusieurs pages : on utilise une page nommée pour que chaque page
-   ait ses marges (le padding du .page ne se répète pas sur la 2e page). */
-@page multi { size: A4; margin: 13mm 0; }
-
+/* Sans « tenir sur une page », le CV peut couvrir plusieurs pages : les marges du haut et du bas viennent alors de la
+   règle @page posée par setPageMargins (app.js), car le padding de .page ne se répète pas sur la 2e page. */
 @media print {
-  .page:not(.one-page) { page: multi; padding-top: 0; padding-bottom: 0; }
-  .cv-section h2 { break-after: avoid; }
-  body { display: block; background: #fff; }
+  .page:not(.one-page) { padding-top: 0; padding-bottom: 0; }
+  body { display: block; min-height: 0; background: #fff; } /* sinon Safari ajoute une page vide (100vh de la fenêtre) */
   .sidebar { display: none; }
   .preview { padding: 0; background: #fff; display: block; }
   .page { box-shadow: none; width: 100%; min-height: 0; margin: 0; }
@@ -242,7 +245,8 @@ body {
 .crop-dialog h2 { margin: 0 0 6px; font-family: var(--serif); font-weight: 400; font-size: 22px; }
 .crop-stage { display: flex; justify-content: center; margin: 12px 0; padding: 10px; border-radius: 10px; background: var(--ivory-medium); }
 /* touch-action: none empêche le navigateur de faire défiler la page pendant qu'on fait glisser l'image au doigt */
-.crop-canvas { max-width: 100%; height: auto; cursor: grab; touch-action: none; box-shadow: 0 1px 4px rgba(20, 20, 19, 0.2); }
+.crop-canvas { background: #fff; max-width: 100%; height: auto; cursor: grab; touch-action: none; box-shadow: 0 1px 4px rgba(20, 20, 19, 0.2); }
+.crop-canvas.round { border-radius: 50%; }
 .crop-canvas:active { cursor: grabbing; }
 .crop-canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .level.crop-zoom { margin: 0 0 14px; }

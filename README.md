@@ -16,7 +16,7 @@ Version anglaise : [aperçu](docs/apercu-en.png).
 
 1. Ouvrir `index.html` dans un navigateur (double-clic, ou `python3 -m http.server` puis http://localhost:8000).
 2. Ajouter son contenu avec les boutons « + Ajouter » (expériences, études, compétences, langues…). Les textes se modifient en cliquant dessus (ou avec Tab, puis en tapant ; Entrée valide).
-3. Cocher / décocher les éléments, choisir la langue, importer une photo (JPEG, PNG ou WebP, 8 Mo maximum) : une fenêtre permet de la recadrer (paysage, carré ou portrait 3:4, zoom, déplacement à la souris, au doigt ou aux flèches du clavier).
+3. Cocher / décocher les éléments, choisir la langue, importer une photo (JPEG, PNG ou WebP, 8 Mo maximum) : une fenêtre permet de la recadrer (paysage, carré, portrait 3:4 ou rond, zoom, déplacement à la souris, au doigt ou aux flèches du clavier).
 4. Cliquer sur « Exporter en PDF » (voir ci-dessous).
 
 ## Export PDF
@@ -29,13 +29,13 @@ Le bouton ouvre la fenêtre d'impression du navigateur. Réglages à choisir :
 - **Désactiver « En-têtes et pieds de page »** (sinon la date et l'adresse de la page s'impriment sur le CV).
 - Activer « Graphiques d'arrière-plan » si les couleurs des titres n'apparaissent pas.
 
-L'option « Tenir sur une page » réduit la taille du texte jusqu'à 50 % ; si cela ne suffit pas, un avertissement s'affiche sous le bouton d'export et il faut décocher des éléments.
+L'option « Tenir sur une page » resserre d'abord les espaces et la photo sans toucher au texte, puis réduit le tout jusqu'à 50 % s'il le faut ; si cela ne suffit pas, un avertissement s'affiche sous le bouton d'export et il faut décocher des éléments.
 
 ## Fonctionnalités
 
 - Contenu bilingue (chaque texte existe en français et en anglais).
 - Profils : des préréglages, plus les tiens. « Créer » enregistre la sélection actuelle (cases cochées, langue, niveaux de langue, photo, présentation, ainsi que le contenu des éléments ajoutés qu'elle utilise). Le × supprime un profil, créé ou d'origine ; seuls « Tout » et « Vide » restent toujours affichés.
-- Photo : import avec recadrage, cadre à hauteur fixe dont la largeur suit le format (une photo verticale laisse plus de place au texte). Le × supprime une photo, importée ou proposée.
+- Photo : import avec recadrage ; tous les formats occupent la même surface dans le CV. Une photo ronde est enregistrée avec des coins blancs, et un PNG transparent sur fond blanc. « Recadrer » part de la photo affichée et en ajoute une nouvelle (sans serveur, elle remplace la photo importée). Le × supprime une photo, importée ou proposée.
 - Mise en page aux conventions d'un CV : une colonne (lisible par les logiciels de tri de candidatures), titres de section en capitales espacées, dates alignées, tiret demi-cadratin.
 - Suppression : le × d'un élément le retire du CV, qu'il soit d'origine ou ajouté (annulable pendant 5 s).
 - Enregistrement automatique sur le serveur s'il y en a un, sinon dans le navigateur ; l'état est écrit en haut du panneau.
@@ -107,7 +107,7 @@ A dependency-free web app to build a tailored CV: tick the items you want, pick 
 
 1. Open `index.html` in a browser (double-click, or `python3 -m http.server` then http://localhost:8000).
 2. Add your content with the "+ Add" buttons; click any text in the CV to edit it (or Tab to it and type; Enter confirms).
-3. Tick / untick items, choose the language, import a photo (JPEG, PNG or WebP, 8 MB max) and crop it (landscape, square or 3:4 portrait, zoom, drag or arrow keys).
+3. Tick / untick items, choose the language, import a photo (JPEG, PNG or WebP, 8 MB max) and crop it (landscape, square, 3:4 portrait or round, zoom, drag or arrow keys).
 4. Edited texts are shared by all profiles; a profile only stores the selection. Live quality checks flag long bullets, filler words, duplicates and phone format.
 5. Save the current selection as a named profile ("Create"); × deletes a profile, created or built-in (only "All" and "Empty" always stay).
 6. Click "Export as PDF" and, in the print dialog, choose "Save as PDF", paper size A4, no margins, scale 100%, **headers and footers off**.
