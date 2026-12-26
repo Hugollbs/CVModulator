@@ -45,7 +45,6 @@ function resetApp(storage) {
   state.profileEdits = Object.create(null);
   state.levels = defaultLevels();
   state.hidden = new Set();
-  state.hiddenProfiles = new Set();
   state.hiddenPhotos = new Set();
   applyProfile("all");
 }
@@ -404,31 +403,24 @@ test("cropRect : le zoom est borné entre 1 et le maximum", () => {
   same(cropRect(400, 400, 1, 99, 200, 200).w, 400 / PHOTO_MAX_ZOOM);
 });
 
-// --- Profils et photos masqués ---
-test("masquer un profil prédéfini le retire de la liste, et il est retenu au rechargement", () => {
+// --- Photos masquées ---
+test("une ancienne sauvegarde avec des profils masqués se charge, et le masquage est oublié", () => {
   const storage = fakeStorage();
   resetApp(storage);
-  hideProfile("all");
-  assert(!visibleProfileKeys().includes("all"), "« Tout » doit être masqué");
-  assert(visibleProfileKeys().includes("empty"), "« Vide » doit rester");
-  saveState();
-  state.hiddenProfiles = new Set();
-  loadState();
-  assert(state.hiddenProfiles.has("all"), "le masquage doit survivre au rechargement");
+  assert(applySaved({ lang: "fr", checked: ["summary"], hiddenProfiles: ["all", "nexistepas"] }));
+  same([...state.checked], ["summary"], "le reste de la sauvegarde doit être repris");
+  assert(!("hiddenProfiles" in fullState()), "le champ ne doit plus être enregistré");
 });
 
-test("au chargement, les profils et photos masqués inconnus sont ignorés", () => {
+test("au chargement, les photos masquées inconnues sont ignorées", () => {
   resetApp(fakeStorage());
-  applySaved({ lang: "fr", checked: [], hiddenProfiles: ["all", "nexistepas"], hiddenPhotos: ["fantome"] });
-  same([...state.hiddenProfiles], ["all"]);
+  applySaved({ lang: "fr", checked: [], hiddenPhotos: ["fantome"] });
   same([...state.hiddenPhotos], []);
 });
 
-test("une configuration (profil créé) ne garde pas les profils ni les photos masqués", () => {
+test("une configuration (profil créé) ne garde pas les photos masquées", () => {
   resetApp(fakeStorage());
-  hideProfile("empty");
-  const data = snapshot();
-  assert(!("hiddenProfiles" in data) && !("hiddenPhotos" in data), "masquages globaux, pas par profil");
+  assert(!("hiddenPhotos" in snapshot()), "masquage global, pas par profil");
 });
 
 test("masquer la photo affichée bascule sur la première photo encore visible", () => {
@@ -443,11 +435,11 @@ test("masquer la photo affichée bascule sur la première photo encore visible",
   });
 });
 
-test("importer une sauvegarde remet les profils et photos masqués à zéro", () => {
+test("importer une sauvegarde remet les photos masquées à zéro", () => {
   resetApp(fakeStorage());
-  hideProfile("all");
+  state.hiddenPhotos.add("a");
   assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: [] }, configs: [] }));
-  same(state.hiddenProfiles.size, 0);
+  same(state.hiddenPhotos.size, 0);
 });
 
 // --- Textes par profil ---
@@ -538,7 +530,8 @@ test("une ancienne sauvegarde (version 1, sans textes par profil) s'importe touj
 
 // --- Contrôle qualité ---
 test("findHollowWords repère les mots creux sans tenir compte des accents ni de la casse", () => {
-  same(findHollowWords("Étudiant PASSIONNÉ et motivée", "fr"), ["passionne", "motivee"]);
+  same(findHollowWords("Étudiant PASSIONNÉ et motivée", "fr"), ["passionné", "motivée"]);
+  same(findHollowWords("etudiant passionne", "fr"), ["passionné"], "l'alerte affiche le mot avec ses accents");
   same(findHollowWords("Passionate and motivated", "en"), ["passionate", "motivated"]);
   same(findHollowWords("Projet de motivation et de passion", "fr"), [], "les mots proches ne comptent pas");
   same(findHollowWords("", "fr"), []);

@@ -52,18 +52,18 @@ function dataContext() {
 
 const BASE = { summary: CV.summary, experience: CV.experience, education: CV.education, lists: CV.lists, languages: CV.languages };
 
-const state = { custom: [], identity: { name: "", address: "", phone: "", email: "" }, contact: { address: true, phone: true, email: true, github: true }, github: "", configs: [], blocked: new Set(), saveFailed: false, lang: "fr", checked: new Set(), hidden: new Set(), hiddenProfiles: new Set(), hiddenPhotos: new Set(), levels: {}, showPhoto: true, onePage: false, showSubtitle: true, titleColor: DEFAULT_TITLE_COLOR, photo: null, photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "", summaryChoice: CV.summary.variants[0].id, edits: { fr: {}, en: {} }, activeProfile: "", profileEdits: Object.create(null) };
+const state = { custom: [], identity: { name: "", address: "", phone: "", email: "" }, contact: { address: true, phone: true, email: true, github: true }, github: "", configs: [], blocked: new Set(), saveFailed: false, lang: "fr", checked: new Set(), hidden: new Set(), hiddenPhotos: new Set(), levels: {}, showPhoto: true, onePage: false, showSubtitle: true, titleColor: DEFAULT_TITLE_COLOR, photo: null, photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "", summaryChoice: CV.summary.variants[0].id, edits: { fr: {}, en: {} }, activeProfile: "", profileEdits: Object.create(null) };
 
 // --- Sauvegarde locale (facultative : le CV marche sans) ---
 // Tout ce qui constitue la progression (sélection + textes + photo importée).
 function fullState() {
-  return { lang: state.lang, checked: [...state.checked], hidden: [...state.hidden], levels: state.levels, showPhoto: state.showPhoto, onePage: state.onePage, showSubtitle: state.showSubtitle, titleColor: state.titleColor, photo: state.photo, photoChoice: state.photoChoice, summaryChoice: state.summaryChoice, contact: state.contact, github: state.github, edits: state.edits, activeProfile: state.activeProfile, profileEdits: state.profileEdits, custom: state.custom, identity: state.identity, hiddenProfiles: [...state.hiddenProfiles], hiddenPhotos: [...state.hiddenPhotos] };
+  return { lang: state.lang, checked: [...state.checked], hidden: [...state.hidden], levels: state.levels, showPhoto: state.showPhoto, onePage: state.onePage, showSubtitle: state.showSubtitle, titleColor: state.titleColor, photo: state.photo, photoChoice: state.photoChoice, summaryChoice: state.summaryChoice, contact: state.contact, github: state.github, edits: state.edits, activeProfile: state.activeProfile, profileEdits: state.profileEdits, custom: state.custom, identity: state.identity, hiddenPhotos: [...state.hiddenPhotos] };
 }
 
 // Ce que garde une configuration : la sélection, plus le contenu des éléments ajoutés cochés
 // (pour pouvoir les retrouver s'ils ont été supprimés depuis). Textes modifiés, identité, photo et masquages restent globaux.
 function snapshot() {
-  const { photo, edits, activeProfile, profileEdits, custom, identity, hiddenProfiles, hiddenPhotos, ...selection } = fullState();
+  const { photo, edits, activeProfile, profileEdits, custom, identity, hiddenPhotos, ...selection } = fullState();
   return { ...selection, levels: { ...selection.levels }, contact: { ...selection.contact }, customItems: custom.map((c) => ({ ...c })), customPhoto: Boolean(photo) };
 }
 
@@ -243,8 +243,7 @@ function applySaved(saved) {
   state.titleColor = validColor(saved.titleColor, state.titleColor);
   Object.assign(state.contact, validContact(saved.contact));
   if (saved.github !== undefined) state.github = validGithub(saved.github);
-  // Absents d'une configuration : ces masquages ne changent alors pas.
-  if (Array.isArray(saved.hiddenProfiles)) state.hiddenProfiles = new Set(validIds(saved.hiddenProfiles).filter((key) => Object.hasOwn(ALL_PROFILES, key)));
+  // Absentes d'une configuration : les photos masquées ne changent alors pas.
   if (Array.isArray(saved.hiddenPhotos)) state.hiddenPhotos = new Set(validIds(saved.hiddenPhotos).filter((id) => CV.photos.some((p) => p.id === id)));
   if (CV.photos.some((p) => p.id === saved.photoChoice)) state.photoChoice = saved.photoChoice;
   if (CV.summary.variants.some((v) => v.id === saved.summaryChoice)) state.summaryChoice = saved.summaryChoice;
@@ -308,14 +307,9 @@ function applyProfile(key) {
   state.activeProfile = presetProfileId(key);
 }
 
-// Profils prédéfinis et photos proposées viennent de data.js : on ne peut pas les supprimer depuis le navigateur,
+// Les photos proposées viennent de data.js : on ne peut pas les supprimer depuis le navigateur,
 // seulement les masquer (et les rétablir).
-const visibleProfileKeys = () => Object.keys(ALL_PROFILES).filter((key) => !state.hiddenProfiles.has(key));
 const visiblePhotos = () => CV.photos.filter((p) => !state.hiddenPhotos.has(p.id));
-
-function hideProfile(key) {
-  state.hiddenProfiles.add(key);
-}
 
 // Si la photo masquée était celle affichée, on passe à la première encore visible (ou aucune).
 function hidePhoto(id) {
@@ -447,6 +441,7 @@ function setupEditing() {
     }
     saveState();
     renderProfileEdits();
+    refitPage(); // le texte a pu s'allonger : on attend la fin de la saisie pour que la page ne bouge pas à chaque touche
   });
 
   cv.addEventListener("keydown", (event) => {
@@ -491,14 +486,13 @@ function withDelete(button, name, onDelete) {
   return wrap;
 }
 
-// Rangée « Profils » : profils prédéfinis visibles (data.js), puis profils créés (les configurations enregistrées).
+// Rangée « Profils » : profils prédéfinis (data.js, non supprimables), puis profils créés (les configurations enregistrées).
 // Un profil est une action (il coche un lot d'éléments), pas un état : pas d'aria-pressed.
 function renderProfiles() {
   const box = document.getElementById("profiles");
   box.replaceChildren();
-  visibleProfileKeys().forEach((key) => {
-    const name = t(ALL_PROFILES[key].label);
-    const apply = chip(name, () => {
+  Object.keys(ALL_PROFILES).forEach((key) => {
+    const apply = chip(t(ALL_PROFILES[key].label), () => {
       applyProfile(key);
       saveState();
       renderCV();
@@ -507,24 +501,13 @@ function renderProfiles() {
       renderProfileEdits();
     });
     markActive(apply, presetProfileId(key));
-    box.appendChild(withDelete(apply, name, () => {
-      if (!window.confirm(UI_TEXT.presetHideConfirm[state.lang])) return;
-      hideProfile(key);
-      saveState();
-      renderProfiles();
-      showUndoToast(UI_TEXT.profileHidden[state.lang].replace("{name}", name), () => {
-        state.hiddenProfiles.delete(key);
-        saveState();
-        renderProfiles();
-      });
-    }));
+    box.appendChild(apply);
   });
   state.configs.forEach((config, index) => {
     const load = chip(config.name, () => loadConfig(index));
     markActive(load, configProfileId(config.name));
     box.appendChild(withDelete(load, config.name, () => deleteConfig(index)));
   });
-  document.getElementById("profiles-restore").hidden = state.hiddenProfiles.size === 0;
 }
 
 // Le profil actif est celui dont les textes modifiés s'appliquent ; aria-current le dit aux lecteurs d'écran.
@@ -648,11 +631,12 @@ function deleteConfig(index) {
   saveState();
   renderProfiles();
   renderProfileEdits();
+  renderCV(); // les textes propres à ce profil ne doivent pas rester affichés
   showUndoToast(UI_TEXT.profileDeleted[state.lang].replace("{name}", removed.name), () => {
     if (state.configs.some((c) => c.name === removed.name)) return;
     state.configs.splice(Math.min(index, state.configs.length), 0, removed);
     if (removedEdits) state.profileEdits[id] = removedEdits;
-    if (wasActive) state.activeProfile = id;
+    if (wasActive && state.activeProfile === "") state.activeProfile = id; // sauf si un autre profil a été choisi entre-temps
     saveConfigs();
     saveState();
     renderProfiles();
@@ -690,7 +674,6 @@ function emptyProgress() {
     contact: { address: true, phone: true, email: true, github: true },
     photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "",
     summaryChoice: CV.summary.variants[0].id,
-    hiddenProfiles: [],
     hiddenPhotos: [],
   };
 }
@@ -731,11 +714,6 @@ function setupConfigs() {
   document.getElementById("config-save").addEventListener("click", saveConfig);
   document.getElementById("config-name").addEventListener("keydown", (event) => {
     if (event.key === "Enter") saveConfig();
-  });
-  document.getElementById("profiles-restore").addEventListener("click", () => {
-    state.hiddenProfiles.clear();
-    saveState();
-    renderProfiles();
   });
   document.getElementById("backup-export").addEventListener("click", exportBackup);
   const file = document.getElementById("backup-file");
@@ -1458,7 +1436,6 @@ function renderToolbar() {
   setText("configs-hint", UI_TEXT.configsHint[lang]);
   setText("config-save", UI_TEXT.configSave[lang]);
   setText("profiles-hint", UI_TEXT.profilesHint[lang]);
-  setText("profiles-restore", UI_TEXT.profilesRestore[lang]);
   setText("backup-export", UI_TEXT.backupExport[lang]);
   setText("backup-import", UI_TEXT.backupImport[lang]);
   setText("backup-note", UI_TEXT.backupNote[lang]);
@@ -1532,6 +1509,7 @@ function renderHeader(cv) {
     const photo = el("img", "photo");
     photo.src = photoSrc;
     photo.alt = name;
+    photo.addEventListener("load", refitPage); // sa largeur, donc les retours à la ligne, n'est connue qu'une fois chargée
     header.appendChild(photo);
   }
   header.appendChild(identity);
@@ -1777,6 +1755,12 @@ function fitOnePage(cv) {
   cv.style.removeProperty("min-height");
 }
 
+// Remesure la page sans la reconstruire (texte modifié, police ou photo arrivée après le rendu, impression).
+function refitPage() {
+  fitOnePage(document.getElementById("cv"));
+  updateQuality();
+}
+
 // --- Démarrage ---
 // Message d'erreur lisible à la place d'une page blanche.
 function showFatal(message) {
@@ -1811,13 +1795,9 @@ function init() {
     renderCV();
     renderProfileEdits();
     // Les polices web arrivent après le premier rendu et changent la hauteur du CV : on remesure.
-    const refit = () => {
-      fitOnePage(document.getElementById("cv"));
-      updateQuality();
-    };
-    if (document.fonts) document.fonts.ready.then(refit);
+    if (document.fonts) document.fonts.ready.then(refitPage);
     window.addEventListener("beforeprint", () => {
-      refit();
+      refitPage();
       document.title = pdfFileName();
     });
     window.addEventListener("afterprint", () => { document.title = pageTitle(); });

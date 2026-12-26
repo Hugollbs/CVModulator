@@ -6,9 +6,9 @@ const DUPLICATE_THRESHOLD = 0.6; // part de mots significatifs en commun à part
 const MIN_WORDS_FOR_DUPLICATE = 4; // en dessous, deux textes courts se ressemblent par hasard
 const MIN_WORD_LENGTH = 4; // les mots plus courts (de, le, and...) ne disent rien du sens
 
-// Mots creux : ils ne prouvent rien. Écrits sans accents, car le texte est normalisé avant la recherche.
+// Mots creux : ils ne prouvent rien. Écrits avec leurs accents, car ils sont affichés tels quels dans l'alerte.
 const HOLLOW_WORDS = {
-  fr: ["passionne", "passionnee", "passionnes", "passionnees", "motive", "motivee", "motives", "motivees", "dynamique", "serieux", "serieuse", "esprit d'equipe", "force de proposition", "bon relationnel", "capacite d'adaptation"],
+  fr: ["passionné", "passionnée", "passionnés", "passionnées", "motivé", "motivée", "motivés", "motivées", "dynamique", "sérieux", "sérieuse", "esprit d'équipe", "force de proposition", "bon relationnel", "capacité d'adaptation"],
   en: ["passionate", "motivated", "dynamic", "hard-working", "hardworking", "team player", "self-starter", "results-oriented"],
 };
 
@@ -20,7 +20,7 @@ function normalizeText(text) {
 // Mots creux trouvés dans un texte (liste sans doublon). `lang` : "fr" ou "en".
 function findHollowWords(text, lang) {
   const normalized = normalizeText(text);
-  return (HOLLOW_WORDS[lang] || []).filter((word) => new RegExp("(^|[^a-z])" + word.replace(/[-']/g, "\\$&") + "($|[^a-z])").test(normalized));
+  return (HOLLOW_WORDS[lang] || []).filter((word) => new RegExp("(^|[^a-z])" + normalizeText(word).replace(/[-']/g, "\\$&") + "($|[^a-z])").test(normalized));
 }
 
 // Mots significatifs d'un texte : au moins MIN_WORD_LENGTH lettres, sans doublon.

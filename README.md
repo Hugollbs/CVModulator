@@ -34,7 +34,7 @@ L'option « Tenir sur une page » réduit la taille du texte jusqu'à 50 % ; si 
 ## Fonctionnalités
 
 - Contenu bilingue (chaque texte existe en français et en anglais).
-- Profils : des préréglages, plus les tiens. « Créer » enregistre la sélection actuelle (cases cochées, langue, niveaux de langue, photo, présentation, ainsi que le contenu des éléments ajoutés qu'elle utilise). Le × supprime un profil créé ; sur un préréglage, il le masque seulement (« Rétablir les profils masqués » le fait revenir).
+- Profils : des préréglages, plus les tiens. « Créer » enregistre la sélection actuelle (cases cochées, langue, niveaux de langue, photo, présentation, ainsi que le contenu des éléments ajoutés qu'elle utilise). Le × supprime un profil créé ; les préréglages restent toujours affichés.
 - Photo : import avec recadrage, cadre à hauteur fixe dont la largeur suit le format (une photo verticale laisse plus de place au texte). Le × efface la photo importée du navigateur, ou masque une photo proposée.
 - Mise en page aux conventions d'un CV : une colonne (lisible par les logiciels de tri de candidatures), titres de section en capitales espacées, dates alignées, tiret demi-cadratin.
 - Sauvegarde automatique dans le navigateur, export / import en JSON (section repliable « Sauvegarde »).
@@ -54,7 +54,7 @@ Le dépôt ne contient aucune donnée personnelle : `data.js` contient un CV d'e
 
 ## Tests
 
-Sans dépendance : `node tests/run.mjs` (Node 20 ou plus), ou ouvrir `tests.html` dans le navigateur (via `python3 -m http.server`). Les tests vérifient la validation, le nettoyage des chaînes, le chargement d'un état corrompu, l'aller-retour export / import, le calcul du recadrage et la gestion des profils et des photos masqués. Ils sont lancés automatiquement par GitHub Actions.
+Sans dépendance : `node tests/run.mjs` (Node 20 ou plus), ou ouvrir `tests.html` dans le navigateur (via `python3 -m http.server`). Les tests vérifient la validation, le nettoyage des chaînes, le chargement d'un état corrompu, l'aller-retour export / import, le calcul du recadrage et la gestion des profils et des photos masquées. Ils sont lancés automatiquement par GitHub Actions.
 
 ## Licence
 
@@ -92,7 +92,7 @@ A dependency-free web app to build a tailored CV: tick the items you want, pick 
 2. Add your content with the "+ Add" buttons; click any text in the CV to edit it (or Tab to it and type; Enter confirms).
 3. Tick / untick items, choose the language, import a photo (JPEG, PNG or WebP, 8 MB max) and crop it (landscape, square or 3:4 portrait, zoom, drag or arrow keys).
 4. Texts you edit while a profile is active apply to that profile only. Live quality checks flag long bullets, filler words, duplicates and phone format.
-5. Save the current selection as a named profile ("Create"); × deletes a profile you created, and only hides a built-in one. Export / import a JSON backup from the "Backup" section.
+5. Save the current selection as a named profile ("Create"); × deletes a profile you created (built-in ones always stay). Export / import a JSON backup from the "Backup" section.
 6. Click "Export as PDF" and, in the print dialog, choose "Save as PDF", paper size A4, no margins, scale 100%, **headers and footers off**.
 
 ## Privacy
