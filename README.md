@@ -45,6 +45,7 @@ L'option « Tenir sur une page » resserre d'abord les espaces et la photo sans 
 - Textes communs : un texte modifié remplace l'ancien pour tous les profils ; un profil ne retient que la sélection. Pour deux formulations, créer deux puces et cocher la bonne.
 - Export PDF : le nom de fichier proposé est `CV_Prénom_Nom_profil_LANGUE`.
 - Sécurité d'usage : suppression d'un profil annulable pendant 5 s.
+- Ordre des sections : présentation, études, expérience, projets, compétences techniques et langues (réunies), engagements, loisirs.
 - Contrôle qualité en direct : lignes restantes sur la page, puces de plus de 2 lignes, mots creux, doublons entre sections, format du téléphone.
 
 ## Confidentialité

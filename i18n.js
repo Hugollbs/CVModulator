@@ -65,6 +65,7 @@ const UI_TEXT = {
   showPhoto: { fr: "Afficher la photo", en: "Show photo" },
   titleColor: { fr: "Couleur des titres", en: "Heading colour" },
   resetColor: { fr: "Couleur d'origine", en: "Default colour" },
+  andLanguages: { fr: " et langues", en: " and languages" },
   eduTimeline: { fr: "Études en frise horizontale", en: "Education as a horizontal timeline" },
   onePage: { fr: "Tenir sur une page (resserre, puis réduit)", en: "Fit on one page (tightens, then shrinks)" },
   layout: { fr: "Mise en page", en: "Layout" },

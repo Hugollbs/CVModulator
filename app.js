@@ -1487,9 +1487,13 @@ function renderControls() {
   panel.replaceChildren();
 
   panel.appendChild(el("h2", "", UI_TEXT.content[state.lang]));
-  panel.append(layoutControls(), photoControls(), contactControls(), summaryControls(), experienceControls(), educationControls());
-  CV.lists.forEach((list) => panel.appendChild(listControls(list)));
+  // Même ordre que dans le CV (renderCV).
+  panel.append(layoutControls(), photoControls(), contactControls(), summaryControls(), educationControls(), experienceControls());
+  const listPanel = (list) => panel.appendChild(listControls(list));
+  CV.lists.filter((l) => l.id === "projects").forEach(listPanel);
+  CV.lists.filter((l) => l.id === "tech").forEach(listPanel);
   panel.appendChild(languageControls());
+  CV.lists.filter((l) => l.id !== "tech" && l.id !== "projects").forEach(listPanel);
 
   restoreForms(panel, forms, submittedForm);
   scroller.scrollTop = scrollTop;
@@ -1729,13 +1733,22 @@ function renderLists(cv, onlyIds) {
   });
 }
 
-function renderExtra(cv) {
+// Compétences techniques et langues dans une même section, pour que les langues ne finissent pas tout en bas du CV.
+function renderSkills(cv) {
+  const before = cv.children.length;
+  renderLists(cv, ["tech"]);
   const langs = isOn(CV.languages.id) ? CV.languages.items.filter((l) => isOn(l.id)) : [];
   if (langs.length === 0) return;
 
-  const section = el("section", "cv-section");
-  section.appendChild(el("h2", "", t(CV.labels.extra)));
-  const ul = el("ul", "extra");
+  let section = cv.children.length > before ? cv.lastElementChild : null;
+  if (section) {
+    section.firstElementChild.textContent += UI_TEXT.andLanguages[state.lang];
+  } else {
+    section = el("section", "cv-section");
+    section.appendChild(el("h2", "", t(CV.labels.languages)));
+    section.appendChild(el("ul", "extra"));
+    cv.appendChild(section);
+  }
   const li = el("li");
   li.appendChild(el("strong", "", t(CV.labels.languages) + SEPARATORS.label[state.lang]));
   langs.forEach((value, i) => {
@@ -1744,20 +1757,18 @@ function renderExtra(cv) {
     // Le niveau (langues) se règle avec le curseur, pas au clavier.
     if (value.level) li.appendChild(document.createTextNode(" (" + state.levels[value.id] + ")"));
   });
-  ul.appendChild(li);
-  section.appendChild(ul);
-  cv.appendChild(section);
+  section.lastElementChild.appendChild(li);
 }
 
 function renderCV() {
   const cv = document.getElementById("cv");
   cv.replaceChildren();
   renderHeader(cv);
-  renderExperience(cv);
-  renderLists(cv, ["tech"]);
   renderEducation(cv);
-  renderLists(cv, CV.lists.map((l) => l.id).filter((id) => id !== "tech"));
-  renderExtra(cv);
+  renderExperience(cv);
+  renderLists(cv, ["projects"]);
+  renderSkills(cv);
+  renderLists(cv, CV.lists.map((l) => l.id).filter((id) => id !== "tech" && id !== "projects"));
   cv.querySelectorAll(".cv-section").forEach(keepTitleWithFirst);
   fitOnePage(cv);
   updateQuality();
