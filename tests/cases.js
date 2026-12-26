@@ -44,7 +44,6 @@ function resetApp(storage) {
   state.identity = { name: "", address: "", phone: "", email: "" };
   state.github = "";
   state.edits = validEdits(null);
-  state.profileEdits = Object.create(null);
   state.levels = defaultLevels();
   state.hidden = new Set();
   applyProfile("all");
@@ -401,14 +400,11 @@ test("annuler une suppression rend l'élément, sa case et ses textes modifiés"
   resetApp(fakeStorage());
   const id = BASE.education[0].id;
   state.edits.fr[id + ":title"] = "Global";
-  writableLayer()[id + ":title"] = "Profil";
   const undo = removeItem(id);
   same(Object.keys(state.edits.fr), []);
-  same(Object.keys(state.profileEdits), []);
   undo();
   assert(CV.education.some((e) => e.id === id) && isOn(id));
-  same(state.edits.fr[id + ":title"], "Global");
-  same(shownText(id + ":title", "origine"), "Profil");
+  same(shownText(id + ":title", "origine"), "Global");
   same([...state.deleted], []);
 });
 
@@ -505,21 +501,19 @@ function withPreset(run) {
   try { run(); } finally { delete ALL_PROFILES.stage; }
 }
 
-test("un profil d'origine supprimé ne revient pas au rechargement, et annuler le rend avec ses textes", () => {
+test("un profil d'origine supprimé ne revient pas au rechargement, et annuler le rend", () => {
   withPreset(() => {
     const storage = fakeStorage();
     resetApp(storage);
     applyProfile("stage");
-    writableLayer()["summary"] = "Texte du stage";
     const undo = deletePreset("stage");
-    same([state.activeProfile, Object.keys(state.profileEdits)], ["", []]);
+    same(state.activeProfile, "");
     saveState();
     resetApp(storage);
     loadState();
     same(visiblePresets(), ["all", "empty"]);
     undo();
     same(visiblePresets(), ["all", "stage", "empty"].sort((a, b) => Object.keys(ALL_PROFILES).indexOf(a) - Object.keys(ALL_PROFILES).indexOf(b)));
-    same(shownText("summary", "origine"), "Texte du stage");
   });
 });
 
@@ -538,47 +532,58 @@ test("un profil créé se supprime et se rétablit à sa place", () => {
   same(state.configs.map((c) => c.name), ["A", "B", "C"]);
 });
 
-// --- Textes par profil ---
-test("un texte modifié dans un profil n'apparaît pas dans un autre", () => {
-  resetApp(fakeStorage());
-  applyProfile("all");
-  writableLayer()["summary"] = "Version profil A";
-  same(shownText("summary", "origine"), "Version profil A");
-  applyProfile("empty");
-  same(shownText("summary", "origine"), "origine", "l'autre profil doit retrouver le texte d'origine");
-  assert(!hasProfileEdit("summary"));
-});
-
-test("sans surcharge, le profil reprend le texte global modifié puis l'original", () => {
-  resetApp(fakeStorage());
-  state.edits.fr["summary"] = "Global";
-  applyProfile("all");
-  same(shownText("summary", "origine"), "Global");
-  writableLayer()["summary"] = "Profil";
-  same(shownText("summary", "origine"), "Profil");
-  dropProfileEdit(state.activeProfile, "fr", "summary");
-  same(shownText("summary", "origine"), "Global", "réinitialiser le bloc revient au repli");
-  same(Object.keys(state.profileEdits).length, 0, "un jeu vide ne doit pas rester");
-});
-
-test("sans profil actif, on écrit dans les textes globaux", () => {
-  resetApp(fakeStorage());
-  state.activeProfile = "";
-  writableLayer()["summary"] = "Global";
-  same(state.edits.fr["summary"], "Global");
-  same(Object.keys(state.profileEdits).length, 0);
-});
-
-test("les textes par profil survivent à une sauvegarde puis un rechargement", () => {
+// --- Textes communs à tous les profils ---
+test("un texte modifié vaut pour tous les profils, créés ou d'origine, et survit au rechargement", () => {
   const storage = fakeStorage();
   resetApp(storage);
-  applyProfile("all");
-  writableLayer()["summary"] = "Profil A";
+  setEdit("summary", "origine", "Nouveau");
+  state.configs = [{ name: "Italie", data: snapshot() }];
+  setEdit("summary", "origine", "Plus récent");
+  applyProfile("empty");
+  same(shownText("summary", "origine"), "Plus récent");
+  applyConfig(0);
+  same(shownText("summary", "origine"), "Plus récent", "un profil ne ramène pas un ancien texte");
   saveState();
   resetApp(storage);
   loadState();
-  same(state.activeProfile, "p:all");
-  same(shownText("summary", "origine"), "Profil A");
+  same(shownText("summary", "origine"), "Plus récent");
+  setEdit("summary", "origine", "origine");
+  same(Object.keys(state.edits.fr), [], "identique aux données : rien à retenir");
+});
+
+test("les anciens textes par profil deviennent communs, ceux du profil actif l'emportent", () => {
+  resetApp(fakeStorage());
+  const set = (text) => ({ fr: { summary: text }, en: {} });
+  const id = CV.education[0].id + ":title";
+  const old = { ...fullState(), edits: { fr: { summary: "Commun", [id]: "Titre" }, en: {} }, profileEdits: { "c:Italie": set("Italie"), "p:all": { fr: { summary: "Tout" }, en: { summary: "All" } } }, activeProfile: "c:Italie" };
+  assert(applySaved(old));
+  same([state.edits.fr.summary, state.edits.fr[id], state.edits.en.summary], ["Italie", "Titre", "All"]);
+  same(fullState().profileEdits, {}, "l'ancien format n'est plus écrit");
+  applySaved({ ...old, activeProfile: "" });
+  same([state.edits.fr.summary, state.edits.en.summary], ["Commun", "All"], "un profil non actif ne remplace pas le texte commun affiché");
+});
+
+test("l'ancienne sauvegarde du navigateur est copiée avant la reprise des textes par profil", () => {
+  const storage = fakeStorage();
+  resetApp(storage);
+  const old = JSON.stringify({ ...fullState(), profileEdits: { "p:all": { fr: { summary: "Tout" }, en: {} } } });
+  storage.data[STORAGE_KEY] = old;
+  loadState();
+  same(state.edits.fr.summary, "Tout");
+  const copies = () => Object.entries(storage.data).filter(([key, value]) => key !== STORAGE_KEY && value.includes("profileEdits")).length;
+  same(copies(), 1);
+  saveState();
+  loadState();
+  same(copies(), 1, "une seule fois");
+});
+
+test("le nom d'un élément dans le panneau suit son texte modifié", () => {
+  resetApp(fakeStorage());
+  const e = CV.education[0];
+  const name = editedName(e.id + ":title", e.title);
+  same(readName(name), e.title.fr);
+  setEdit(e.id + ":title", e.title.fr, "Diplôme");
+  same(readName(name), "Diplôme");
 });
 
 test("validProfileEdits ignore les identifiants invalides et __proto__", () => {

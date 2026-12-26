@@ -188,9 +188,6 @@ body {
 .edit { outline: none; border-radius: 2px; }
 .edit:hover { outline: 1px dashed var(--clay); outline-offset: 2px; }
 .edit:focus { outline: 2px solid var(--clay); outline-offset: 2px; background: #fff7f2; }
-/* Texte modifié pour le profil actif : trait à gauche à l'écran seulement (retiré à l'impression). */
-.edit-profile { box-shadow: -3px 0 0 var(--clay); }
-@media print { .edit-profile { box-shadow: none; } }
 .chip[aria-current="true"] { border-color: var(--clay); box-shadow: 0 0 0 1px var(--clay); }
 /* Contrôle qualité : puce trop longue soulignée à l'écran seulement. */
 .quality-list { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.5; color: var(--slate); }
@@ -200,8 +197,6 @@ body {
 .toast { position: fixed; left: 24px; bottom: 24px; z-index: 10; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 10px; background: var(--slate); color: var(--ivory); font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
 .toast[hidden] { display: none; }
 @media print { .toast { display: none; } }
-.edit-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 4px 0; font-size: 12px; }
-.edit-row-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dates.edit { white-space: nowrap; }
 @media print { .edit:hover, .edit:focus { outline: none; background: none; } }
 
@@ -213,13 +208,6 @@ body {
 .config-save { display: flex; gap: 8px; margin: 8px 0; }
 .config-save input { flex: 1; min-width: 0; border: 1px solid var(--ivory-dark); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; background: #fff; color: var(--slate); }
 #save-status.error { color: #bf4d43; }
-
-/* Blocs repliables du panneau (Configurations, Textes) */
-.fold > summary { cursor: pointer; list-style: none; margin-bottom: 0; padding: 6px 0; }
-.fold > summary::-webkit-details-marker { display: none; }
-.fold > summary::before { content: "▸"; display: inline-block; width: 1.2em; color: var(--clay); }
-.fold[open] > summary::before { content: "▾"; }
-.fold[open] > summary { margin-bottom: 8px; }
 
 /* Option « une page » : zoom réduit, largeur agrandie d'autant pour garder 210 mm visuels */
 #a4-probe { position: absolute; visibility: hidden; height: 297mm; width: 0; }

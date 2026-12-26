@@ -40,7 +40,7 @@ L'option « Tenir sur une page » réduit la taille du texte jusqu'à 50 % ; si 
 - Suppression : le × d'un élément le retire du CV, qu'il soit d'origine ou ajouté (annulable pendant 5 s).
 - Enregistrement automatique sur le serveur s'il y en a un, sinon dans le navigateur ; l'état est écrit en haut du panneau.
 - Aperçu A4 en direct.
-- Textes par profil : un texte modifié alors qu'un profil est actif ne change que ce profil (repli sur le texte global, puis d'origine) ; la liste « Textes » permet de réinitialiser chaque bloc.
+- Textes communs : un texte modifié remplace l'ancien pour tous les profils ; un profil ne retient que la sélection. Pour deux formulations, créer deux puces et cocher la bonne.
 - Export PDF : le nom de fichier proposé est `CV_Prénom_Nom_profil_LANGUE`.
 - Sécurité d'usage : suppression d'un profil annulable pendant 5 s.
 - Contrôle qualité en direct : lignes restantes sur la page, puces de plus de 2 lignes, mots creux, doublons entre sections, format du téléphone.
@@ -108,7 +108,7 @@ A dependency-free web app to build a tailored CV: tick the items you want, pick 
 1. Open `index.html` in a browser (double-click, or `python3 -m http.server` then http://localhost:8000).
 2. Add your content with the "+ Add" buttons; click any text in the CV to edit it (or Tab to it and type; Enter confirms).
 3. Tick / untick items, choose the language, import a photo (JPEG, PNG or WebP, 8 MB max) and crop it (landscape, square or 3:4 portrait, zoom, drag or arrow keys).
-4. Texts you edit while a profile is active apply to that profile only. Live quality checks flag long bullets, filler words, duplicates and phone format.
+4. Edited texts are shared by all profiles; a profile only stores the selection. Live quality checks flag long bullets, filler words, duplicates and phone format.
 5. Save the current selection as a named profile ("Create"); × deletes a profile, created or built-in (only "All" and "Empty" always stay).
 6. Click "Export as PDF" and, in the print dialog, choose "Save as PDF", paper size A4, no margins, scale 100%, **headers and footers off**.
 

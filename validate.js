@@ -99,13 +99,13 @@ function validEdits(saved, ctx) {
   return result;
 }
 
-// Identifiant du profil dont les textes sont modifiés : "p:<clé>" (prédéfini) ou "c:<nom>" (créé). Chaîne vide = aucun.
+// Identifiant du profil actif : "p:<clé>" (prédéfini) ou "c:<nom>" (créé). Chaîne vide = aucun.
 function validProfileId(value) {
   if (typeof value !== "string" || value.length > LIMITS.configName + 2) return "";
   return /^[pc]:./.test(value) ? cleanLine(value, LIMITS.configName + 2) : "";
 }
 
-// Textes modifiés par profil : { idProfil: { fr: {...}, en: {...} } }. Chaque jeu est validé comme les textes globaux.
+// Ancien format, lu seulement par mergedEdits. Textes modifiés par profil : { idProfil: { fr: {...}, en: {...} } }. Chaque jeu est validé comme les textes globaux.
 function validProfileEdits(saved, ctx) {
   const result = Object.create(null);
   if (!saved || typeof saved !== "object") return result;
@@ -115,6 +115,21 @@ function validProfileEdits(saved, ctx) {
     if (Object.keys(valid.fr).length + Object.keys(valid.en).length > 0) result[id] = valid;
   });
   return result;
+}
+
+// Textes communs. Avant, chaque profil pouvait avoir les siens : ceux du profil actif remplacent les textes communs
+// (c'est ce qu'on voyait à l'écran), ceux des autres profils ne font que combler les textes jamais modifiés ailleurs.
+function mergedEdits(saved, ctx) {
+  const edits = validEdits(saved.edits, ctx);
+  const old = validProfileEdits(saved.profileEdits, ctx);
+  const active = old[saved.activeProfile];
+  ["fr", "en"].forEach((lang) => {
+    if (active) Object.assign(edits[lang], active[lang]);
+    Object.values(old).forEach((set) => {
+      Object.keys(set[lang]).filter((key) => !Object.hasOwn(edits[lang], key)).forEach((key) => { edits[lang][key] = set[lang][key]; });
+    });
+  });
+  return edits;
 }
 
 // Lien GitHub saisi à la main : texte court sur une ligne.

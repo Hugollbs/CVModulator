@@ -42,7 +42,7 @@ function sharedState() {
 }
 
 // Y a-t-il ici un travail à ne pas écraser sans demander ? (Les profils n'en font pas partie : ils sont fusionnés.)
-const hasOwnWork = ({ custom, deleted, edits, profileEdits, identity, github }) => hasValue([custom, deleted, edits, profileEdits, identity, github]);
+const hasOwnWork = ({ custom, deleted, edits, identity, github }) => hasValue([custom, deleted, edits, identity, github]);
 
 function readSyncRecord() {
   try {

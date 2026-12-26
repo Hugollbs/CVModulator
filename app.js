@@ -52,12 +52,13 @@ function dataContext() {
 
 const BASE = { summary: CV.summary, experience: CV.experience, education: CV.education, lists: CV.lists, languages: CV.languages };
 
-const state = { custom: [], identity: { name: "", address: "", phone: "", email: "" }, contact: { address: true, phone: true, email: true, github: true }, github: "", configs: [], blocked: new Set(), saveFailed: false, lang: "fr", checked: new Set(), hidden: new Set(), deleted: new Set(), serverPhotos: [], levels: {}, showPhoto: true, onePage: false, showSubtitle: true, titleColor: DEFAULT_TITLE_COLOR, photo: null, photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "", summaryChoice: CV.summary.variants[0].id, edits: { fr: {}, en: {} }, activeProfile: "", profileEdits: Object.create(null) };
+const state = { custom: [], identity: { name: "", address: "", phone: "", email: "" }, contact: { address: true, phone: true, email: true, github: true }, github: "", configs: [], blocked: new Set(), saveFailed: false, lang: "fr", checked: new Set(), hidden: new Set(), deleted: new Set(), serverPhotos: [], levels: {}, showPhoto: true, onePage: false, showSubtitle: true, titleColor: DEFAULT_TITLE_COLOR, photo: null, photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "", summaryChoice: CV.summary.variants[0].id, edits: { fr: {}, en: {} }, activeProfile: "" };
 
 // --- Sauvegarde locale (facultative : le CV marche sans) ---
 // Tout ce qui constitue la progression (sélection + textes + photo importée).
+// `profileEdits` (anciens textes par profil) reste vide : le serveur exige encore ce champ.
 function fullState() {
-  return { lang: state.lang, checked: [...state.checked], hidden: [...state.hidden], levels: state.levels, showPhoto: state.showPhoto, onePage: state.onePage, showSubtitle: state.showSubtitle, titleColor: state.titleColor, photo: state.photo, photoChoice: state.photoChoice, summaryChoice: state.summaryChoice, contact: state.contact, github: state.github, edits: state.edits, activeProfile: state.activeProfile, profileEdits: state.profileEdits, custom: state.custom, identity: state.identity, deleted: [...state.deleted] };
+  return { lang: state.lang, checked: [...state.checked], hidden: [...state.hidden], levels: state.levels, showPhoto: state.showPhoto, onePage: state.onePage, showSubtitle: state.showSubtitle, titleColor: state.titleColor, photo: state.photo, photoChoice: state.photoChoice, summaryChoice: state.summaryChoice, contact: state.contact, github: state.github, edits: state.edits, activeProfile: state.activeProfile, profileEdits: {}, custom: state.custom, identity: state.identity, deleted: [...state.deleted] };
 }
 
 // Ce que garde une configuration : la sélection, plus le contenu des éléments ajoutés cochés
@@ -240,8 +241,7 @@ function applySaved(saved) {
   state.hidden = new Set(validIds(saved.hidden).filter((id) => knownLines.has(id)));
   if (saved.identity !== undefined) state.identity = validIdentity(saved.identity);
   state.levels = { ...defaultLevels(), ...validLevels(saved.levels, dataContext()) };
-  if (saved.edits !== undefined) state.edits = validEdits(saved.edits, dataContext());
-  if (saved.profileEdits !== undefined) state.profileEdits = validProfileEdits(saved.profileEdits, dataContext());
+  if (saved.edits !== undefined) state.edits = mergedEdits(saved, dataContext());
   if (saved.activeProfile !== undefined) state.activeProfile = validProfileId(saved.activeProfile);
   if (typeof saved.showPhoto === "boolean") state.showPhoto = saved.showPhoto;
   if (typeof saved.onePage === "boolean") state.onePage = saved.onePage;
@@ -272,8 +272,9 @@ function loadPhoto() {
 function loadState() {
   state.levels = defaultLevels();
   state.edits = validEdits(null);
-  state.profileEdits = Object.create(null);
   const saved = readKey(STORAGE_KEY);
+  // Ancien format (textes par profil) : on en garde une copie, car une seule version de chaque texte sera conservée.
+  if (saved && hasValue(saved.profileEdits)) backupRaw(STORAGE_KEY, JSON.stringify(saved));
   const restored = applySaved(saved);
   if (saved !== null && !restored && !backupRaw(STORAGE_KEY, JSON.stringify(saved))) state.blocked.add(STORAGE_KEY);
   loadPhoto();
@@ -363,43 +364,22 @@ function textWithBreaks(parent, text) {
 }
 
 // --- Textes modifiables (contenteditable) ---
-// Trois niveaux, du plus prioritaire au moins prioritaire : texte modifié pour le profil actif,
-// texte modifié « global » (les modifications faites avant les profils, ou sans profil actif), texte d'origine.
 const presetProfileId = (key) => "p:" + key;
 const deletedProfileId = (key) => "profile:" + key; // préfixe : un élément du CV pourrait porter le même id
 const visiblePresets = () => Object.keys(ALL_PROFILES).filter((key) => PERMANENT_PROFILES.includes(key) || !state.deleted.has(deletedProfileId(key)));
 const configProfileId = (name) => "c:" + name;
 
-// Textes modifiés du profil actif pour la langue affichée (null si aucun profil n'est actif ou s'il n'en a pas encore).
-function profileLayer() {
-  const set = state.profileEdits[state.activeProfile];
-  return set ? set[state.lang] : null;
-}
-// Jeu dans lequel on écrit : celui du profil actif (créé au besoin), sinon le jeu global.
-function writableLayer() {
-  if (!state.activeProfile) return state.edits[state.lang];
-  if (!state.profileEdits[state.activeProfile]) state.profileEdits[state.activeProfile] = validEdits(null);
-  return state.profileEdits[state.activeProfile][state.lang];
-}
-const hasProfileEdit = (key) => Boolean(profileLayer()) && Object.hasOwn(profileLayer(), key);
-const hasGlobalEdit = (key) => Object.hasOwn(state.edits[state.lang], key);
-const hasEdit = (key) => hasProfileEdit(key) || hasGlobalEdit(key);
-// Texte à afficher quand le profil n'a pas de surcharge : le texte global modifié, sinon l'original.
-const fallbackText = (key, original) => (hasGlobalEdit(key) ? state.edits[state.lang][key] : original);
-const shownText = (key, original) => (hasProfileEdit(key) ? profileLayer()[key] : fallbackText(key, original));
-
-// Supprime la surcharge d'un profil (jeu vide supprimé aussi, pour ne pas laisser de coquille dans la sauvegarde).
-function dropProfileEdit(profileId, lang, key) {
-  const set = state.profileEdits[profileId];
-  if (!set) return;
-  delete set[lang][key];
-  if (Object.keys(set.fr).length + Object.keys(set.en).length === 0) delete state.profileEdits[profileId];
+// Texte à afficher : la version modifiée, commune à tous les profils, sinon celle des données (data.js ou ajout).
+const shownText = (key, original) => (Object.hasOwn(state.edits[state.lang], key) ? state.edits[state.lang][key] : original);
+function setEdit(key, original, text) {
+  if (text === original) delete state.edits[state.lang][key];
+  else state.edits[state.lang][key] = text;
 }
 
 // Crée un élément dont le texte peut être modifié directement dans le CV.
 // `name` : clé de UI_TEXT.editNames, pour le nom accessible (lecteurs d'écran).
 function editable(tag, className, key, original, name) {
-  const node = el(tag, (className ? className + " " : "") + "edit" + (hasProfileEdit(key) ? " edit-profile" : ""));
+  const node = el(tag, (className ? className + " " : "") + "edit");
   textWithBreaks(node, shownText(key, original));
   node.contentEditable = "true";
   node.tabIndex = 0; // accessible au clavier (Tab), puis on tape directement
@@ -407,6 +387,7 @@ function editable(tag, className, key, original, name) {
   node.setAttribute("aria-label", UI_TEXT.editNames[name][state.lang]);
   node.dataset.key = key;
   node.dataset.original = original;
+  node.dataset.before = shownText(key, original); // texte avant la saisie en cours, mis à jour quand on quitte le champ
   return node;
 }
 
@@ -444,18 +425,11 @@ function setupEditing() {
   cv.addEventListener("input", (event) => {
     const node = target(event);
     if (!node) return;
-    const text = cleanEdit(readText(node)).trim();
+    const typed = cleanEdit(readText(node)).trim();
     const key = node.dataset.key;
-    // Un texte vide, trop long ou identique à ce que le profil afficherait sans surcharge n'est pas une modification.
-    const unchanged = text === "" || text.length > LIMITS.text || text === (state.activeProfile ? fallbackText(key, node.dataset.original) : node.dataset.original);
-    if (unchanged) {
-      if (state.activeProfile) dropProfileEdit(state.activeProfile, state.lang, key);
-      else delete state.edits[state.lang][key];
-    } else {
-      writableLayer()[key] = text;
-    }
-    node.classList.toggle("edit-profile", hasProfileEdit(key));
-    renderProfileEdits();
+    // Vide ou trop long : on garde le texte d'avant la saisie.
+    const text = typed === "" || typed.length > LIMITS.text ? node.dataset.before : typed;
+    setEdit(key, node.dataset.original, text);
     saveStateSoon();
     updateQualitySoon();
   });
@@ -470,7 +444,7 @@ function setupEditing() {
     if (saveTimer !== null) saveState();
   });
 
-  // Un texte vidé revient à l'original ; on sauvegarde quand on quitte le champ.
+  // Un texte vidé revient à ce qu'il était avant la saisie ; on sauvegarde quand on quitte le champ.
   cv.addEventListener("focusout", (event) => {
     const node = target(event);
     if (!node) return;
@@ -479,8 +453,9 @@ function setupEditing() {
       node.replaceChildren();
       textWithBreaks(node, shown);
     }
+    node.dataset.before = shown;
     saveState();
-    renderProfileEdits();
+    syncControls(); // les noms du panneau suivent le nouveau texte
     refitPage(); // le texte a pu s'allonger : on attend la fin de la saisie pour que la page ne bouge pas à chaque touche
   });
 
@@ -504,14 +479,6 @@ function setupEditing() {
     event.target.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
-  document.getElementById("reset-texts").addEventListener("click", () => {
-    if (!window.confirm(UI_TEXT.confirmReset[state.lang])) return;
-    if (state.activeProfile) Object.keys(profileLayer() || {}).forEach((key) => dropProfileEdit(state.activeProfile, state.lang, key));
-    else state.edits[state.lang] = Object.create(null);
-    saveState();
-    renderCV();
-    renderProfileEdits();
-  });
 }
 
 // --- Configurations nommées et sauvegarde de secours ---
@@ -539,7 +506,6 @@ function renderProfiles() {
       renderCV();
       syncControls();
       renderProfiles();
-      renderProfileEdits();
     });
     markActive(apply, presetProfileId(key));
     box.appendChild(PERMANENT_PROFILES.includes(key) ? apply : withDelete(apply, name, () => confirmDeleteProfile(name, () => deletePreset(key))));
@@ -551,7 +517,7 @@ function renderProfiles() {
   });
 }
 
-// Le profil actif est celui dont les textes modifiés s'appliquent ; aria-current le dit aux lecteurs d'écran.
+// Le profil actif est le dernier choisi (il donne son nom au PDF) ; aria-current le dit aux lecteurs d'écran.
 function markActive(button, profileId) {
   if (state.activeProfile === profileId) button.setAttribute("aria-current", "true");
 }
@@ -577,33 +543,10 @@ function showUndoToast(text, onUndo) {
   toastTimer = setTimeout(hideToast, UNDO_DELAY_MS);
 }
 
-// Liste des textes modifiés pour le profil actif, avec un bouton pour revenir au texte de repli (global ou d'origine).
-function renderProfileEdits() {
-  const box = document.getElementById("profile-edits");
-  if (!box) return;
-  box.replaceChildren();
-  const layer = profileLayer();
-  const keys = layer ? Object.keys(layer) : [];
-  const status = state.activeProfile ? UI_TEXT.profileEditsActive[state.lang].replace("{n}", String(keys.length)) : UI_TEXT.profileEditsNone[state.lang];
-  box.appendChild(el("p", "hint", status));
-  keys.forEach((key) => {
-    const row = el("div", "edit-row");
-    row.appendChild(el("span", "edit-row-text", shortLabel(layer[key], 50)));
-    row.appendChild(chip(UI_TEXT.resetBlock[state.lang], () => {
-      dropProfileEdit(state.activeProfile, state.lang, key);
-      saveState();
-      renderCV();
-      renderProfileEdits();
-    }, { label: UI_TEXT.resetBlock[state.lang] + " : " + shortLabel(layer[key], 30) }));
-    box.appendChild(row);
-  });
-}
-
 function refreshAll() {
   renderToolbar();
   renderControls();
   renderCV();
-  renderProfileEdits();
 }
 
 function saveConfig() {
@@ -659,15 +602,11 @@ function loadConfig(index) {
   if (unknown > 0) notify(UI_TEXT.configMissing[state.lang].replace("{n}", String(unknown)), true);
 }
 
-// Oublie un profil supprimé ; renvoie de quoi annuler. Ses textes modifiés partent avec lui
-// (sinon un futur profil du même nom les récupérerait).
+// Oublie un profil supprimé ; renvoie de quoi annuler.
 function forgetProfile(id) {
-  const removedEdits = state.profileEdits[id];
-  delete state.profileEdits[id];
   const wasActive = state.activeProfile === id;
   if (wasActive) state.activeProfile = "";
   return () => {
-    if (removedEdits) state.profileEdits[id] = removedEdits;
     if (wasActive && state.activeProfile === "") state.activeProfile = id; // sauf si un autre profil a été choisi entre-temps
   };
 }
@@ -680,8 +619,6 @@ function confirmDeleteProfile(name, remove) {
     saveConfigs();
     saveState();
     renderProfiles();
-    renderProfileEdits();
-    renderCV(); // les textes propres à ce profil ne doivent pas rester affichés
   };
   const undo = remove();
   refresh();
@@ -744,15 +681,21 @@ function chip(text, onClick, opts = {}) {
 }
 
 // Case à cocher : `get` lit l'état, `set` l'écrit. `opts` : className, flag (mention « à confirmer »), enabled (fonction).
+// Nom d'un élément dans le panneau : une chaîne, ou une fonction quand il suit un texte modifiable du CV.
+const readName = (name) => (typeof name === "function" ? name() : name);
+const editedName = (key, obj) => () => shownText(key, t(obj));
+
 function checkbox(label, get, set, opts = {}) {
   const wrapper = el("label", opts.className ? "check " + opts.className : "check");
   if (opts.id) wrapper.dataset.control = opts.id; // pour retrouver la case depuis le CV (showControl)
   const input = document.createElement("input");
   input.type = "checkbox";
   input.addEventListener("change", () => set(input.checked));
-  wrapper.append(input, el("span", "", label));
+  const text = el("span");
+  wrapper.append(input, text);
   if (opts.flag) wrapper.appendChild(el("em", "badge", UI_TEXT.flagged[state.lang] + " : " + t(opts.flag)));
   onSync(() => {
+    text.textContent = readName(label);
     input.checked = get();
     input.disabled = opts.enabled ? !opts.enabled() : false;
   });
@@ -848,7 +791,7 @@ function addCustom(entry) {
   return true;
 }
 
-// Retire les textes modifiés d'un élément, dans tous les profils ; renvoie de quoi les remettre.
+// Retire les textes modifiés d'un élément ; renvoie de quoi les remettre.
 function takeEdits(id) {
   const taken = [];
   const mine = (key) => key === id || key.startsWith(id + ":");
@@ -857,24 +800,12 @@ function takeEdits(id) {
       taken.push({ lang, key, text: state.edits[lang][key] });
       delete state.edits[lang][key];
     });
-    Object.keys(state.profileEdits).forEach((profile) => {
-      Object.keys(state.profileEdits[profile][lang]).filter(mine).forEach((key) => {
-        taken.push({ profile, lang, key, text: state.profileEdits[profile][lang][key] });
-        dropProfileEdit(profile, lang, key);
-      });
-    });
   });
   return taken;
 }
 
 function putEdits(taken) {
-  taken.forEach(({ profile, lang, key, text }) => {
-    if (!profile) state.edits[lang][key] = text;
-    else {
-      if (!state.profileEdits[profile]) state.profileEdits[profile] = validEdits(null);
-      state.profileEdits[profile][lang][key] = text;
-    }
-  });
+  taken.forEach(({ lang, key, text }) => { state.edits[lang][key] = text; });
 }
 
 // Supprime un élément, d'origine ou ajouté, avec les puces ajoutées dessous. Renvoie une fonction qui annule.
@@ -920,7 +851,6 @@ function confirmRemove(id, name) {
     saveState();
     renderControls();
     renderCV();
-    renderProfileEdits();
   };
   refresh();
   showUndoToast(UI_TEXT.removed[state.lang].replace("{name}", () => shortLabel(name, 30)), () => {
@@ -933,10 +863,10 @@ function confirmRemove(id, name) {
 function removeButton(id, name) {
   const button = el("button", "remove", "×");
   button.type = "button";
-  button.setAttribute("aria-label", UI_TEXT.remove[state.lang] + " : " + name);
+  onSync(() => button.setAttribute("aria-label", UI_TEXT.remove[state.lang] + " : " + readName(name)));
   button.addEventListener("click", (event) => {
     event.preventDefault(); // le bouton est dans le <label> : sans cela, le clic changerait aussi la case
-    confirmRemove(id, name);
+    confirmRemove(id, readName(name));
   });
   return button;
 }
@@ -1406,8 +1336,9 @@ function summaryControls() {
 // Puces d'une expérience ou d'un élément de liste : une case et une croix par puce, puis le formulaire « + Puce ».
 function bulletControls(panel, parentId, bullets) {
   bullets.forEach((b) => {
-    const box = itemCheckbox(b.id, t(b.text), { className: "child", enabled: () => isOn(parentId) });
-    box.appendChild(removeButton(b.id, t(b.text)));
+    const name = editedName(b.id, b.text);
+    const box = itemCheckbox(b.id, name, { className: "child", enabled: () => isOn(parentId) });
+    box.appendChild(removeButton(b.id, name));
     panel.appendChild(box);
   });
   panel.appendChild(addForm("bullet-" + parentId, UI_TEXT.addBullet[state.lang], [{ ...FIELD("bulletText", true, "long"), name: "text" }], (v) => addCustom({ kind: "bullet", parent: parentId, text: v.text }), UI_TEXT.singleLineHint[state.lang]));
@@ -1416,8 +1347,9 @@ function bulletControls(panel, parentId, bullets) {
 function experienceControls() {
   const exp = group(UI_TEXT.sections.experience[state.lang]);
   CV.experience.forEach((job) => {
-    const jobBox = itemCheckbox(job.id, t(job.title), { className: "parent", flag: job.flag });
-    jobBox.appendChild(removeButton(job.id, t(job.title)));
+    const name = editedName(job.id + ":title", job.title);
+    const jobBox = itemCheckbox(job.id, name, { className: "parent", flag: job.flag });
+    jobBox.appendChild(removeButton(job.id, name));
     exp.appendChild(jobBox);
     bulletControls(exp, job.id, job.bullets);
   });
@@ -1428,8 +1360,9 @@ function experienceControls() {
 function educationControls() {
   const edu = group(UI_TEXT.sections.education[state.lang]);
   CV.education.forEach((e) => {
-    const box = itemCheckbox(e.id, t(e.title));
-    box.appendChild(removeButton(e.id, t(e.title)));
+    const name = editedName(e.id + ":title", e.title);
+    const box = itemCheckbox(e.id, name);
+    box.appendChild(removeButton(e.id, name));
     edu.appendChild(box);
   });
   edu.appendChild(addForm("edu", UI_TEXT.add[state.lang], [FIELD("title", true), FIELD("org"), FIELD("dates"), FIELD("detail", false, "long")], (v) => addCustom({ kind: "edu", ...v }), UI_TEXT.addHint[state.lang]));
@@ -1439,14 +1372,15 @@ function educationControls() {
 function listControls(list) {
   const box = group(t(list.title));
   list.items.forEach((item) => {
-    const itemBox = itemCheckbox(item.id, t(item.label), { flag: item.flag });
-    itemBox.appendChild(removeButton(item.id, t(item.label)));
+    const name = editedName(item.id + ":label", item.label);
+    const itemBox = itemCheckbox(item.id, name, { flag: item.flag });
+    itemBox.appendChild(removeButton(item.id, name));
     box.appendChild(itemBox);
     // Une case par ligne (cochée = visible) : on masque une ligne sans toucher aux autres.
     const lines = t(item.text).split("\n");
     itemLineIds(item).forEach((lineId, i) => {
       if (!lines[i]) return;
-      box.appendChild(checkbox(lines[i], () => !state.hidden.has(lineId), (on) => {
+      box.appendChild(checkbox(() => shownText(item.id + ":text" + i, lines[i]), () => !state.hidden.has(lineId), (on) => {
         if (on) state.hidden.delete(lineId);
         else state.hidden.add(lineId);
         saveState();
@@ -1467,8 +1401,9 @@ function languageControls() {
   const enabled = () => isOn(CV.languages.id);
   langs.appendChild(itemCheckbox(CV.languages.id, t(CV.labels.languages), { className: "parent" }));
   CV.languages.items.forEach((l) => {
-    const box = itemCheckbox(l.id, t(l.text), { className: "child", enabled });
-    box.appendChild(removeButton(l.id, t(l.text)));
+    const name = editedName(l.id, l.text);
+    const box = itemCheckbox(l.id, name, { className: "child", enabled });
+    box.appendChild(removeButton(l.id, name));
     langs.appendChild(box);
     if (l.level) langs.appendChild(levelSlider(l, () => enabled() && isOn(l.id)));
   });
@@ -1502,9 +1437,7 @@ function renderToolbar() {
   setText("config-save", UI_TEXT.configSave[lang]);
   setText("profiles-hint", UI_TEXT.profilesHint[lang]);
   setText("label-quality", UI_TEXT.qualityLabel[lang]);
-  setText("label-edit", UI_TEXT.editLabel[lang]);
   setText("edit-hint", UI_TEXT.editHint[lang]);
-  setText("reset-texts", UI_TEXT.resetTexts[lang]);
   setText("export-btn", UI_TEXT.export[lang]);
   setText("export-hint", UI_TEXT.hint[lang]);
   const configName = document.getElementById("config-name");
@@ -1849,7 +1782,6 @@ async function init() {
         renderToolbar();
         renderControls();
         renderCV();
-        renderProfileEdits();
       });
     });
     setupEditing();
@@ -1863,7 +1795,6 @@ async function init() {
     renderToolbar();
     renderControls();
     renderCV();
-    renderProfileEdits();
     setSaveStatus(!state.saveFailed);
     if (state.photo && sync.mode === "on") sendLocalPhoto();
     // Les polices web arrivent après le premier rendu et changent la hauteur du CV : on remesure.
