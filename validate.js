@@ -8,7 +8,6 @@ const MAX_CHECKED = 1000; // nombre d'ids cochés conservés
 const MAX_CUSTOM = 200; // éléments ajoutés par l'utilisateur
 const MAX_CONFIGS = 30;
 const MAX_PROFILE_EDITS = MAX_CONFIGS + 20; // un jeu de textes par profil prédéfini ou créé
-const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
 // Types de champ : `line` = une ligne courte, `long` = texte plus long mais sur une seule ligne
 // (les retours à la ligne deviennent des espaces), `multiline` = plusieurs lignes conservées.

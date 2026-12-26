@@ -38,24 +38,24 @@ L'option « Tenir sur une page » réduit la taille du texte jusqu'à 50 % ; si 
 - Photo : import avec recadrage, cadre à hauteur fixe dont la largeur suit le format (une photo verticale laisse plus de place au texte). Le × supprime une photo, importée ou proposée.
 - Mise en page aux conventions d'un CV : une colonne (lisible par les logiciels de tri de candidatures), titres de section en capitales espacées, dates alignées, tiret demi-cadratin.
 - Suppression : le × d'un élément le retire du CV, qu'il soit d'origine ou ajouté (annulable pendant 5 s).
-- Sauvegarde automatique dans le navigateur (ou sur un serveur), export / import en JSON (section repliable « Sauvegarde »).
+- Enregistrement automatique sur le serveur s'il y en a un, sinon dans le navigateur ; l'état est écrit en haut du panneau.
 - Aperçu A4 en direct.
 - Textes par profil : un texte modifié alors qu'un profil est actif ne change que ce profil (repli sur le texte global, puis d'origine) ; la liste « Textes » permet de réinitialiser chaque bloc.
 - Export PDF : le nom de fichier proposé est `CV_Prénom_Nom_profil_LANGUE`.
-- Sécurité d'usage : suppression d'un profil annulable pendant 5 s, sauvegarde JSON versionnée.
+- Sécurité d'usage : suppression d'un profil annulable pendant 5 s.
 - Contrôle qualité en direct : lignes restantes sur la page, puces de plus de 2 lignes, mots creux, doublons entre sections, format du téléphone.
 
 ## Confidentialité
 
 Sans serveur d'enregistrement (cas de la démo), tes données restent dans ton navigateur (`localStorage`). Avec un serveur, elles ne vont que sur celui qui héberge la page : elle interdit toute requête vers un autre site (Content-Security-Policy) ; même les polices (Inter, Newsreader, licence OFL) sont hébergées avec le site, dans `fonts/`.
 
-**Attention : ton adresse, ton numéro de téléphone et ta photo sont stockés en clair** dans `localStorage` (donc lisibles par toute personne qui utilise ce navigateur avec ta session) et dans le fichier JSON de sauvegarde. Ne partage pas ce fichier, et n'utilise pas l'application avec des données personnelles sur un ordinateur partagé.
+**Attention : ton adresse, ton numéro de téléphone et ta photo sont stockés en clair** dans `localStorage` (donc lisibles par toute personne qui utilise ce navigateur avec ta session), et sur le serveur s'il y en a un. N'utilise pas l'application avec des données personnelles sur un ordinateur partagé.
 
-Le dépôt ne contient aucune donnée personnelle : `data.js` contient un CV d'exemple entièrement fictif (Camille Martin), à remplacer par le tien. Pense à utiliser l'export JSON pour sauvegarder ton CV, car vider les données du navigateur l'efface. Si une sauvegarde locale est illisible, l'application en garde une copie brute (clés `…-corrompu`) au lieu de l'écraser.
+Le dépôt ne contient aucune donnée personnelle : `data.js` contient un CV d'exemple entièrement fictif (Camille Martin), à remplacer par le tien. Sans serveur, vider les données du navigateur efface ton CV : il n'y a pas d'autre copie. Si la copie locale est illisible, l'application en garde une copie brute (clés `…-corrompu`) au lieu de l'écraser.
 
 ## Enregistrement sur un serveur (facultatif)
 
-Au démarrage, la page demande `api/cv` au serveur qui l'héberge. S'il répond 404, tout reste dans le navigateur. Sinon, les éléments ajoutés ou supprimés, les textes modifiés, les coordonnées et les photos sont enregistrés sur le serveur et partagés entre les appareils. Les cases cochées, la langue et les profils créés restent dans le navigateur.
+Au démarrage, la page demande `api/cv` au serveur qui l'héberge. S'il répond 404, tout reste dans le navigateur. Sinon, tout l'état du CV est enregistré sur le serveur à chaque changement et partagé entre les appareils : éléments, textes, coordonnées, photos, profils créés, cases cochées, langue et mise en page. Un onglet ouvert reprend en une dizaine de secondes ce qui a changé ailleurs.
 
 | Requête | Rôle |
 |---|---|
@@ -109,12 +109,12 @@ A dependency-free web app to build a tailored CV: tick the items you want, pick 
 2. Add your content with the "+ Add" buttons; click any text in the CV to edit it (or Tab to it and type; Enter confirms).
 3. Tick / untick items, choose the language, import a photo (JPEG, PNG or WebP, 8 MB max) and crop it (landscape, square or 3:4 portrait, zoom, drag or arrow keys).
 4. Texts you edit while a profile is active apply to that profile only. Live quality checks flag long bullets, filler words, duplicates and phone format.
-5. Save the current selection as a named profile ("Create"); × deletes a profile you created (built-in ones always stay). Export / import a JSON backup from the "Backup" section.
+5. Save the current selection as a named profile ("Create"); × deletes a profile you created (built-in ones always stay).
 6. Click "Export as PDF" and, in the print dialog, choose "Save as PDF", paper size A4, no margins, scale 100%, **headers and footers off**.
 
 ## Privacy
 
-Without a storage server (as in the demo), everything stays in your browser (`localStorage`). If the host provides the optional `api/` service, items, edited texts, contact details and photos are saved there and shared between devices; the page forbids requests to any other site (Content-Security-Policy); even the fonts (Inter, Newsreader, OFL licence) are served with the site, from `fonts/`. **Your address, phone number and photo are stored in plain text** in `localStorage` and in the exported JSON backup: do not share that file and avoid using the app with personal data on a shared computer.
+Without a storage server (as in the demo), everything stays in your browser (`localStorage`). If the host provides the optional `api/` service, everything (items, texts, contact details, photos, profiles, selection, language) is saved there and shared between devices; the page forbids requests to any other site (Content-Security-Policy); even the fonts (Inter, Newsreader, OFL licence) are served with the site, from `fonts/`. **Your address, phone number and photo are stored in plain text** in `localStorage` (and on the server, if any): avoid using the app with personal data on a shared computer.
 
 ## Tests
 

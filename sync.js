@@ -1,24 +1,28 @@
-// Enregistrement sur le serveur (facultatif). Ce qui est partagé entre les appareils : éléments ajoutés ou supprimés,
-// textes modifiés, coordonnées et photos. Le reste (cases cochées, langue, profils créés…) reste dans le navigateur.
+// Enregistrement sur le serveur (facultatif). Tout l'état du CV y va : éléments, textes, coordonnées, profils créés,
+// cases cochées, langue, mise en page et photos. Le navigateur en garde une copie, pour continuer pendant une panne.
 //
-// Principe : à chaque enregistrement, si la partie partagée a changé, on l'envoie en entier avec le numéro de version
+// Principe : à chaque enregistrement, si l'état a changé, on l'envoie en entier avec le numéro de version
 // qu'on avait lu. Le serveur refuse (409) si un autre appareil a écrit entre-temps : c'est le verrouillage optimiste.
 // Sans service d'enregistrement (démo en ligne, fichier ouvert directement), tout reste dans le navigateur comme avant.
 
 const API_CV = "api/cv";
 const API_PHOTOS = "api/photos";
 const API_HEADERS = { "X-CV-Modulaire": "1" }; // prouve que l'appel vient du site : un autre site ne peut pas l'envoyer
-const SYNC_KEY = "cv-modulaire-sync-v1"; // { version, pending, photos, attempts } : pour reprendre un envoi interrompu
+const SYNC_KEY = "cv-modulaire-sync-v1"; // { version, pending, photos, attempts, complete } : pour reprendre un envoi interrompu
 const CONFLICT_KEY = "cv-modulaire-conflit"; // version locale abandonnée lors d'un conflit
+const LEFTOVER_KEY = "cv-modulaire-profils-en-trop"; // profils qui ne tenaient pas dans la liste commune
 const SERVER_TIMEOUT_MS = 5000;
 const RETRY_DELAY_MS = 10000;
+const REFRESH_DELAY_MS = 10000; // onglet visible : à quel rythme on regarde si un autre appareil a écrit
+const KEEPALIVE_MAX = 60000; // au-delà de 64 Ko, le navigateur refuse un envoi qui survit à la fermeture de l'onglet
 
 // mode : "off" = pas de serveur, "on" = joignable, "down" = il existe mais ne répond pas, "refused" = il refuse l'envoi.
 // known : on lui a déjà parlé (sinon, un 404 veut dire que cet hébergement n'a pas de service).
 // attempts : envois dont on ignore encore s'ils sont arrivés, pour ne pas prendre son propre envoi pour celui d'un autre.
+// complete : les profils de ce navigateur ont déjà rejoint ceux du serveur (l'ancienne version ne les envoyait pas).
 // replace : l'utilisateur a choisi d'écraser la version d'un autre appareil (le serveur archive alors l'ancienne).
 const MAX_ATTEMPTS = 3;
-const sync = { mode: "off", known: false, version: 0, sent: "", attempts: [], pending: false, replace: false, busy: false, retry: null };
+const sync = { mode: "off", known: false, version: 0, sent: "", attempts: [], pending: false, complete: false, replace: false, busy: false, retry: null };
 
 const syncFailed = () => sync.mode === "down" || sync.mode === "refused";
 const isNetworkError = (err) => ["TypeError", "TimeoutError", "AbortError"].includes(err.name);
@@ -33,13 +37,17 @@ function sameContent(a, b) {
 const hasValue = (value) => (value && typeof value === "object" ? Object.values(value).some(hasValue) : Boolean(value));
 
 function sharedState() {
-  return { custom: state.custom, deleted: [...state.deleted], edits: state.edits, profileEdits: state.profileEdits, identity: state.identity, github: state.github };
+  const { photo, ...progress } = fullState(); // la photo importée est un fichier à part
+  return { ...progress, configs: state.configs };
 }
+
+// Y a-t-il ici un travail à ne pas écraser sans demander ? (Les profils n'en font pas partie : ils sont fusionnés.)
+const hasOwnWork = ({ custom, deleted, edits, profileEdits, identity, github }) => hasValue([custom, deleted, edits, profileEdits, identity, github]);
 
 function readSyncRecord() {
   try {
     const record = JSON.parse(storageBackend.getItem(SYNC_KEY));
-    if (record && Number.isInteger(record.version)) return { version: record.version, pending: record.pending === true, photos: validIds(record.photos), attempts: Array.isArray(record.attempts) ? record.attempts : [] };
+    if (record && Number.isInteger(record.version)) return { version: record.version, pending: record.pending === true, complete: record.complete === true, photos: validIds(record.photos), attempts: Array.isArray(record.attempts) ? record.attempts : [] };
   } catch (err) {
     console.warn("Suivi de l'enregistrement illisible :", err);
   }
@@ -49,7 +57,7 @@ function readSyncRecord() {
 function writeSyncRecord() {
   if (!sync.known) return;
   try {
-    storageBackend.setItem(SYNC_KEY, JSON.stringify({ version: sync.version, pending: sync.pending, photos: state.serverPhotos, attempts: sync.attempts }));
+    storageBackend.setItem(SYNC_KEY, JSON.stringify({ version: sync.version, pending: sync.pending, complete: sync.complete, photos: state.serverPhotos, attempts: sync.attempts }));
   } catch (err) {
     console.warn("Suivi de l'enregistrement impossible :", err);
   }
@@ -96,8 +104,9 @@ function startSync(doc) {
   sync.known = Boolean(record || doc);
   sync.version = doc ? doc.version : record ? record.version : 0;
   sync.attempts = record ? record.attempts : [];
+  sync.complete = Boolean(record && record.complete);
   // Sans suivi, des données présentes ici n'ont jamais été envoyées : on ne les remplace pas sans demander.
-  sync.pending = record ? record.pending : hasValue(local);
+  sync.pending = record ? record.pending : hasOwnWork(local);
   sync.sent = "";
   if (doc && doc.contenu) {
     const same = sameContent(doc.contenu, local);
@@ -106,16 +115,68 @@ function startSync(doc) {
       sync.replace = window.confirm(UI_TEXT.syncConflict[state.lang]);
       if (!sync.replace) keepAbandoned();
     }
-    if (same || !sync.pending || !(upToDate || sync.replace)) {
-      loadState(doc.contenu);
-      sync.sent = JSON.stringify(sharedState());
-      sync.pending = false;
-      sync.attempts = [];
-      saveState(); // la copie locale doit suivre : c'est elle qu'on affiche, et qu'on renverrait, après une panne
-    }
+    if (same || !sync.pending || !(upToDate || sync.replace)) adoptServer(doc);
+    else keepServerProfiles(doc);
   } else if (!doc && !sync.pending) sync.sent = JSON.stringify(local);
   writeSyncRecord();
   pushShared(); // sans effet si le serveur a déjà la même chose
+}
+
+// Remplace l'état du navigateur par celui du serveur.
+function adoptServer(doc) {
+  const partial = !doc.contenu.configs; // écrit par l'ancienne version du site : on le complète avec ce qu'on a ici
+  const ownProfiles = sync.complete ? [] : state.configs;
+  if (ownProfiles.length > 0) keepAbandoned();
+  sync.version = doc.version;
+  state.serverPhotos = validIds(doc.photos);
+  applySaved({ ...fullState(), ...doc.contenu });
+  if (!partial) state.configs = validConfigs(doc.contenu.configs, dataContext());
+  if (!visiblePhotos().some((p) => p.id === state.photoChoice)) chooseFirstPhoto();
+  sync.sent = partial ? "" : JSON.stringify(sharedState());
+  addMissingProfiles(ownProfiles);
+  sync.pending = JSON.stringify(sharedState()) !== sync.sent;
+  sync.complete = !sync.pending; // s'il reste des profils à envoyer, c'est l'envoi réussi qui le dira
+  sync.attempts = [];
+  writeSyncRecord();
+  // La copie locale doit suivre : c'est elle qu'on affiche, et qu'on renverrait, après une panne.
+  saveConfigs();
+  saveState();
+}
+
+// Ajoute des profils à la liste sans en perdre : même nom mais contenu différent, on garde les deux (« Stage (2) »).
+function addMissingProfiles(profiles) {
+  const leftover = profiles.filter((profile) => {
+    for (let n = 1; ; n++) {
+      const suffix = n === 1 ? "" : " (" + n + ")";
+      const name = profile.name.slice(0, LIMITS.configName - suffix.length) + suffix;
+      const twin = state.configs.find((c) => c.name === name);
+      if (twin && sameContent(twin.data, profile.data)) return false;
+      if (twin) continue;
+      if (state.configs.length >= MAX_CONFIGS) return true;
+      state.configs.push({ ...profile, name });
+      return false;
+    }
+  });
+  if (leftover.length > 0) keepLeftover(leftover);
+}
+
+// Plus de place dans la liste : ces profils restent dans ce navigateur, à part, et on le dit.
+function keepLeftover(profiles) {
+  try {
+    const kept = JSON.parse(storageBackend.getItem(LEFTOVER_KEY) || "[]");
+    storageBackend.setItem(LEFTOVER_KEY, JSON.stringify([...kept, ...profiles]));
+  } catch (err) {
+    console.warn("Copie des profils en trop impossible :", err);
+  }
+  notify(UI_TEXT.configFull[state.lang], true);
+}
+
+// On va écraser la version du serveur. Si les profils de ce navigateur ne l'ont pas encore rejoint, les siens nous sont
+// inconnus : on les reprend d'abord. (Ensuite, un profil absent ici est un profil supprimé.)
+function keepServerProfiles(doc) {
+  if (sync.complete || !doc.contenu || !doc.contenu.configs) return;
+  addMissingProfiles(validConfigs(doc.contenu.configs, dataContext()));
+  saveConfigs();
 }
 
 // Ce contenu est-il un de nos envois, dont la réponse s'est perdue (onglet fermé, délai dépassé) ?
@@ -124,7 +185,7 @@ const isOwnAttempt = (contenu) => sync.attempts.some((json) => sameContent(conte
 // La version locale écartée lors d'un conflit n'est pas perdue : elle reste dans le navigateur, sous une clé à part.
 function keepAbandoned() {
   try {
-    storageBackend.setItem(CONFLICT_KEY, storageBackend.getItem(STORAGE_KEY) || "");
+    storageBackend.setItem(CONFLICT_KEY, JSON.stringify(sharedState()));
   } catch (err) {
     console.warn("Copie de la version locale impossible :", err);
   }
@@ -152,8 +213,8 @@ async function pushShared() {
   let again = false;
   try {
     const body = JSON.stringify({ version: sync.version, contenu: JSON.parse(json), remplace: sync.replace });
-    const { version } = await callServer(API_CV, { method: "PUT", body, headers: { "Content-Type": "application/json" } });
-    Object.assign(sync, { version, sent: json, mode: "on", known: true, attempts: [], replace: false });
+    const { version } = await callServer(API_CV, { method: "PUT", body, keepalive: new Blob([body]).size < KEEPALIVE_MAX, headers: { "Content-Type": "application/json" } });
+    Object.assign(sync, { version, sent: json, mode: "on", known: true, complete: true, attempts: [], replace: false });
     again = true;
   } catch (err) {
     if (err.status === 409) again = await resolveConflict(json);
@@ -205,31 +266,25 @@ async function resolveConflict(json) {
   }
   sync.replace = window.confirm(UI_TEXT.syncConflict[state.lang]);
   sync.version = doc.version;
-  if (sync.replace) return true;
+  if (sync.replace) {
+    keepServerProfiles(doc);
+    return true;
+  }
   keepAbandoned();
   applyServer(doc);
-  return false;
+  return sync.pending; // des profils de ce navigateur viennent peut-être de s'y ajouter
 }
 
-// Remplace la partie partagée par celle du serveur, sans toucher à ce qui est propre au navigateur.
 function applyServer(doc) {
-  sync.version = doc.version;
-  state.serverPhotos = validIds(doc.photos);
-  applySaved({ ...fullState(), ...doc.contenu });
-  if (!visiblePhotos().some((p) => p.id === state.photoChoice)) chooseFirstPhoto();
-  sync.sent = JSON.stringify(sharedState());
-  sync.pending = false;
-  sync.attempts = [];
-  writeSyncRecord();
-  saveState();
+  adoptServer(doc);
   refreshAll();
 }
 
-// Retour sur l'onglet : on reprend ce qu'un autre appareil a pu changer, sauf pendant une saisie.
+// Au retour sur l'onglet, puis régulièrement : on reprend ce qu'un autre appareil a changé, sauf pendant une saisie.
 async function refreshFromServer() {
-  const typing = () => Boolean(document.activeElement && document.activeElement.closest("[data-key], input[type=text], textarea"));
+  const typing = () => Boolean(document.querySelector("dialog[open]") || (document.activeElement && document.activeElement.closest("[data-key], input[type=text], textarea")));
   if (document.visibilityState !== "visible" || sync.mode === "off" || sync.busy) return;
-  if (sync.pending) return pushShared();
+  if (sync.pending) return sync.mode === "refused" ? undefined : pushShared(); // refusé : on attend une modification
   if (typing()) return;
   const { version } = sync;
   const photos = state.serverPhotos;
@@ -248,7 +303,7 @@ async function refreshFromServer() {
   showSyncStatus();
 }
 
-// L'état est écrit dans le bloc « Sauvegarde » ; une panne est aussi annoncée en haut du panneau, toujours visible.
+// L'état est écrit en haut du panneau ; une panne est annoncée à part, dans la zone des messages.
 let outageShown = false;
 function showSyncStatus() {
   setSaveStatus(!state.saveFailed);
@@ -261,6 +316,18 @@ function syncStatusText() {
   if (sync.mode === "down") return UI_TEXT.syncDown[state.lang];
   if (sync.mode === "refused") return UI_TEXT.syncRefused[state.lang];
   return (sync.pending ? UI_TEXT.syncSending : UI_TEXT.syncOk)[state.lang];
+}
+
+// Photo restée dans ce navigateur (importée sans serveur) : on l'envoie, et si ça échoue elle reste ici.
+async function sendLocalPhoto() {
+  try {
+    await uploadPhoto(state.photo);
+    savePhoto();
+    saveState();
+    refreshAll();
+  } catch (err) {
+    console.warn("Envoi de la photo locale impossible :", err);
+  }
 }
 
 // --- Photos du serveur ---

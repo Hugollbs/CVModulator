@@ -13,6 +13,7 @@ function fakeServer() {
     if (server.status === 0) throw new TypeError("réseau coupé");
     if (server.status !== 200) return reply({}, server.status);
     if (options.method === "PUT") {
+      if (server.refusePut) return reply({}, 400);
       const { version, contenu, remplace } = JSON.parse(options.body);
       if (version !== server.version) return reply({}, 409);
       server.version += 1;
@@ -36,12 +37,12 @@ async function openTab(root, server, store, { overwrite = false } = {}) {
     removeItem: (key) => store.delete(key),
   };
   const context = vm.createContext({
-    console: { ...console, warn: () => {} }, AbortSignal, fetch: server.fetch, setTimeout: () => 0, clearTimeout: () => {},
+    console: { ...console, warn: () => {} }, AbortSignal, Blob, fetch: server.fetch, setTimeout: () => 0, clearTimeout: () => {},
     window: { location: { protocol: "https:" }, localStorage, confirm: () => { tab.questions += 1; return overwrite; } },
   });
   FILES.forEach((file) => vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file }));
   tab.run = (code) => vm.runInContext(code, context);
-  tab.run("refreshAll = () => {}; document = { visibilityState: 'visible', activeElement: null, getElementById: () => null }");
+  tab.run("refreshAll = () => {}; document = { visibilityState: 'visible', activeElement: null, getElementById: () => null, querySelector: () => null }");
   tab.github = () => tab.run("state.github");
   tab.edit = async (text) => { tab.run(`state.github = ${JSON.stringify(text)}; saveState()`); await settle(); };
   await tab.run("connectServer().then(startSync)");
@@ -129,6 +130,91 @@ const CASES = {
     server.status = 404;
     await tab.edit("x");
     same(tab.run("sync.mode"), "off", "404");
+  },
+  "synchro : tout l'état passe d'un appareil à l'autre, profils compris": async (open, server) => {
+    const [mac, phone] = [await open(new Map()), await open(new Map())];
+    mac.run("state.lang = 'en'; state.checked = new Set(['summary']); state.onePage = true; state.configs.push({ name: 'Stage', data: snapshot() }); saveConfigs(); saveState()");
+    await settle();
+    await phone.run("refreshFromServer()");
+    const seen = "[state.lang, [...state.checked], state.onePage, state.configs.map((c) => c.name)]";
+    same(phone.run(seen), ["en", ["summary"], true, ["Stage"]], "téléphone");
+    phone.run("state.configs = []; saveConfigs()");
+    await settle();
+    await mac.run("refreshFromServer()");
+    same([mac.run("state.configs.length"), mac.questions, phone.questions], [0, 0, 0], "profil supprimé partout");
+  },
+  "synchro : les profils créés avec l'ancienne version sont repris de chaque navigateur, une seule fois": async (open, server) => {
+    // Ce que laissait l'ancienne version : 6 champs sur le serveur, profils et sélection dans chaque navigateur.
+    const old = { custom: [], deleted: [], edits: { fr: {}, en: {} }, profileEdits: {}, identity: {}, github: "github.com/serveur" };
+    Object.assign(server, { version: 4, contenu: old });
+    const profile = (name, checked) => ({ name, data: { lang: "fr", checked } });
+    const browser = (...profiles) => new Map([
+      ["cv-modulaire-v2", JSON.stringify({ ...old, github: "", lang: "fr", checked: ["summary"] })],
+      ["cv-modulaire-configs-v1", JSON.stringify(profiles)],
+      ["cv-modulaire-sync-v1", JSON.stringify({ version: 4, pending: false, photos: [] })],
+    ]);
+    const names = (tab) => tab.run("state.configs.map((c) => c.name)");
+    const macStore = browser(profile("Stage", ["summary"]), profile("Job", []));
+    const mac = await open(macStore);
+    same([mac.github(), mac.run("[...state.checked]")], ["github.com/serveur", ["summary"]], "Mac");
+    same(server.contenu.configs.map((c) => c.name), ["Stage", "Job"], "serveur après le Mac");
+    const phone = await open(browser(profile("Stage", []), profile("Job", []), profile("Tel", [])));
+    same(names(phone), ["Stage", "Job", "Stage (2)", "Tel"], "téléphone");
+    same(server.contenu.configs.length, 4, "serveur après le téléphone");
+    phone.run("state.configs = state.configs.filter((c) => c.name !== 'Job'); saveConfigs()");
+    await settle();
+    const again = await open(macStore);
+    same(names(again), ["Stage", "Stage (2)", "Tel"], "un profil supprimé ne revient pas");
+    same([mac.questions, phone.questions, again.questions], [0, 0, 0], "questions");
+  },
+  "synchro : deux navigateurs migrent en même temps, aucun profil perdu quelle que soit la réponse": async (open, server) => {
+    for (const overwrite of [false, true]) {
+      Object.assign(server, { version: 4, contenu: { custom: [], deleted: [], edits: {}, profileEdits: {}, identity: {}, github: "" }, status: 200 });
+      const browser = (name) => new Map([
+        ["cv-modulaire-configs-v1", JSON.stringify([{ name, data: { lang: "fr", checked: [] } }])],
+        ["cv-modulaire-sync-v1", JSON.stringify({ version: 4, pending: false, photos: [] })],
+      ]);
+      let release;
+      server.wait = new Promise((resolve) => { release = resolve; });
+      const opening = [open(browser("A"), { overwrite }), open(browser("B"), { overwrite })];
+      await settle();
+      server.wait = null;
+      release();
+      await Promise.all(opening);
+      await settle();
+      same(server.contenu.configs.map((c) => c.name).sort(), ["A", "B"], "profils, écraser = " + overwrite);
+    }
+  },
+  "synchro : un envoi de migration raté est repris, même si un autre navigateur a migré entre-temps": async (open, server) => {
+    Object.assign(server, { version: 4, contenu: { custom: [], deleted: [], edits: {}, profileEdits: {}, identity: {}, github: "" } });
+    const browser = (name) => new Map([["cv-modulaire-configs-v1", JSON.stringify([{ name, data: { lang: "fr", checked: [] } }])], ["cv-modulaire-sync-v1", JSON.stringify({ version: 4, pending: false, photos: [] })]]);
+    const store = browser("A");
+    server.refusePut = true;
+    await open(store);
+    server.refusePut = false;
+    await open(browser("B"));
+    await open(store);
+    same(server.contenu.configs.map((c) => c.name).sort(), ["A", "B"], "profils");
+  },
+  "synchro : trois variantes d'un même nom, et une liste pleine, ne perdent rien": async (open) => {
+    const store = new Map();
+    const tab = await open(store);
+    const add = (checked) => tab.run(`addMissingProfiles([{ name: "Stage", data: { checked: ${JSON.stringify(checked)} } }])`);
+    [["a"], ["b"], ["c"], ["b"]].forEach(add);
+    same(tab.run("state.configs.map((c) => c.name)"), ["Stage", "Stage (2)", "Stage (3)"], "noms");
+    tab.run("while (state.configs.length < MAX_CONFIGS) state.configs.push({ name: 'P' + state.configs.length, data: {} })");
+    add(["d"]);
+    same(JSON.parse(store.get("cv-modulaire-profils-en-trop")).map((c) => c.data.checked), [["d"]], "mis de côté");
+  },
+  "synchro : première ouverture pendant une panne, les profils du navigateur ne sont pas perdus": async (open, server) => {
+    await (await open(new Map())).edit("serveur");
+    const store = new Map([["cv-modulaire-configs-v1", JSON.stringify([{ name: "Local", data: { lang: "fr", checked: [] } }])]]);
+    server.status = 502;
+    const tab = await open(store);
+    server.status = 200;
+    await tab.run("refreshFromServer()");
+    await settle();
+    same([tab.github(), tab.run("state.configs.length"), server.contenu.configs.length], ["serveur", 1, 1], "après la panne");
   },
   "synchro : un refus du serveur est signalé et n'efface rien": async (open, server) => {
     const tab = await open(new Map());

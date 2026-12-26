@@ -33,9 +33,6 @@ const CONFIGS_KEY = "cv-modulaire-configs-v1";
 const DEFAULT_LEVEL = "B2";
 const PDF_NO_PROFILE = "Perso";
 const UNDO_DELAY_MS = 5000;
-// Version du format de sauvegarde JSON : 1 = avant les textes par profil, 2 = avec profileEdits/activeProfile,
-// 3 = avec `deleted` (éléments d'origine supprimés).
-const BACKUP_VERSION = 3;
 // Profil « Vide » ajouté aux profils des données, sans modifier l'objet PROFILES.
 const ALL_PROFILES = { ...PROFILES, empty: { label: { fr: "Vide", en: "Empty" }, ids: [] } };
 
@@ -74,7 +71,8 @@ function setSaveStatus(ok) {
   if (status) {
     const failure = state.blocked.size > 0 ? UI_TEXT.saveBlocked : UI_TEXT.saveError;
     const saved = sync.mode === "off" ? UI_TEXT.saveOk[state.lang] : syncStatusText();
-    status.textContent = ok ? saved : failure[state.lang];
+    const text = ok ? saved : failure[state.lang];
+    if (status.textContent !== text) status.textContent = text; // réécrire le même texte le ferait relire par un lecteur d'écran
     status.classList.toggle("error", !ok || syncFailed());
   }
 }
@@ -121,6 +119,7 @@ function savePhoto() {
 }
 
 function saveConfigs() {
+  syncShared();
   if (state.blocked.has(CONFIGS_KEY)) return setSaveStatus(false);
   try {
     storageBackend.setItem(CONFIGS_KEY, JSON.stringify(state.configs));
@@ -266,17 +265,15 @@ function loadPhoto() {
 }
 
 // Chaque clé est lue séparément : une progression corrompue ne doit pas faire perdre les configurations.
-// `shared` : partie partagée lue sur le serveur (voir sync.js), qui remplace celle du navigateur.
-function loadState(shared = null) {
+function loadState() {
   state.levels = defaultLevels();
   state.edits = validEdits(null);
   state.profileEdits = Object.create(null);
   const saved = readKey(STORAGE_KEY);
-  const restored = applySaved(saved && shared ? { ...saved, ...shared } : saved);
+  const restored = applySaved(saved);
   if (saved !== null && !restored && !backupRaw(STORAGE_KEY, JSON.stringify(saved))) state.blocked.add(STORAGE_KEY);
   loadPhoto();
   state.configs = validConfigs(readKey(CONFIGS_KEY), dataContext());
-  if (!restored && shared) applySaved({ ...fullState(), ...shared }); // premier passage sur cet appareil
   if (!restored) applyProfile("all");
   if (!visiblePhotos().some((p) => p.id === state.photoChoice)) chooseFirstPhoto();
 }
@@ -594,7 +591,7 @@ function saveConfig() {
 }
 
 // Remet les éléments ajoutés cochés dans la configuration (et les expériences parentes de leurs puces) qui manquent,
-// par exemple après l'import d'une sauvegarde. Un élément supprimé volontairement ne revient pas.
+// par exemple si le profil vient d'un autre appareil. Un élément supprimé volontairement ne revient pas.
 function restoreCustom(data) {
   const items = data.customItems || [];
   const wanted = new Set(data.checked);
@@ -653,97 +650,10 @@ function deleteConfig(index) {
   });
 }
 
-function buildBackup() {
-  return { app: "cv-modulaire", version: BACKUP_VERSION, state: fullState(), configs: state.configs };
-}
-
-function exportBackup() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ ...buildBackup(), exportedAt: new Date().toISOString() })], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "cv-modulaire-sauvegarde.json";
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
-// Un import remplace TOUT (comme le dit la confirmation) : les clés absentes du fichier reviennent à leur valeur d'origine.
-function emptyProgress() {
-  return {
-    custom: [],
-    identity: {},
-    edits: {},
-    activeProfile: "",
-    profileEdits: {},
-    github: "",
-    showPhoto: true,
-    onePage: false,
-    showSubtitle: true,
-    titleColor: DEFAULT_TITLE_COLOR,
-    contact: { address: true, phone: true, email: true, github: true },
-    photoChoice: CV.photos.length > 0 ? CV.photos[0].id : "",
-    summaryChoice: CV.summary.variants[0].id,
-    deleted: [],
-  };
-}
-
-function applyBackup(backup) {
-  if (!backup || backup.app !== "cv-modulaire") return false;
-  // Une sauvegarde plus récente que l'application peut contenir des champs inconnus : on refuse plutôt que d'en perdre.
-  if (typeof backup.version === "number" && backup.version > BACKUP_VERSION) return false;
-  // La photo importée n'est remplacée que si la sauvegarde est valide (elle peut ne pas en contenir).
-  const previousPhoto = state.photo;
-  state.photo = null;
-  if (!applySaved({ ...emptyProgress(), ...backup.state })) {
-    state.photo = previousPhoto;
-    return false;
-  }
-  state.configs = validConfigs(backup.configs, dataContext());
-  return true;
-}
-
-async function importBackup(file) {
-  try {
-    if (file.size > MAX_BACKUP_BYTES) throw new Error("fichier trop volumineux");
-    const backup = JSON.parse(await file.text());
-    if (!backup || backup.app !== "cv-modulaire") throw new Error("format inconnu");
-    if (!window.confirm(UI_TEXT.importConfirm[state.lang])) return;
-    if (!applyBackup(backup)) throw new Error("progression invalide");
-    sync.replace = true; // l'import peut tout remplacer : le serveur garde l'ancienne version dans sa corbeille
-    saveState();
-    savePhoto();
-    saveConfigs();
-    refreshAll();
-    if (state.photo && sync.mode !== "off") await sendImportedPhoto();
-  } catch (err) {
-    console.warn("Import de sauvegarde impossible :", err);
-    notify(UI_TEXT.importError[state.lang], true);
-  }
-}
-
-// Photo contenue dans une sauvegarde : si l'envoi échoue, elle reste dans ce navigateur, et on le dit.
-async function sendImportedPhoto() {
-  try {
-    await uploadPhoto(state.photo);
-    savePhoto();
-    saveState();
-    refreshAll();
-  } catch (err) {
-    console.warn("Envoi de la photo importée impossible :", err);
-    notify(UI_TEXT.photoKeptLocal[state.lang], true);
-  }
-}
-
 function setupConfigs() {
   document.getElementById("config-save").addEventListener("click", saveConfig);
   document.getElementById("config-name").addEventListener("keydown", (event) => {
     if (event.key === "Enter") saveConfig();
-  });
-  document.getElementById("backup-export").addEventListener("click", exportBackup);
-  const file = document.getElementById("backup-file");
-  document.getElementById("backup-import").addEventListener("click", () => file.click());
-  file.addEventListener("change", async () => {
-    if (file.files[0]) await importBackup(file.files[0]);
-    file.value = "";
   });
 }
 
@@ -1519,13 +1429,8 @@ function renderToolbar() {
   const setText = (id, text) => { document.getElementById(id).textContent = text; };
   setText("label-language", UI_TEXT.language[lang]);
   setText("label-profiles", UI_TEXT.profiles[lang]);
-  setText("label-configs", UI_TEXT.configsLabel[lang]);
-  setText("configs-hint", UI_TEXT.configsHint[lang]);
   setText("config-save", UI_TEXT.configSave[lang]);
   setText("profiles-hint", UI_TEXT.profilesHint[lang]);
-  setText("backup-export", UI_TEXT.backupExport[lang]);
-  setText("backup-import", UI_TEXT.backupImport[lang]);
-  setText("backup-note", UI_TEXT.backupNote[lang]);
   setText("label-quality", UI_TEXT.qualityLabel[lang]);
   setText("label-edit", UI_TEXT.editLabel[lang]);
   setText("edit-hint", UI_TEXT.editHint[lang]);
@@ -1876,6 +1781,7 @@ async function init() {
     setupConfigs();
     document.addEventListener("visibilitychange", refreshFromServer);
     window.addEventListener("focus", refreshFromServer);
+    setInterval(refreshFromServer, REFRESH_DELAY_MS);
     // Demande au navigateur de ne pas effacer la progression quand il manque de place.
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     document.getElementById("export-btn").addEventListener("click", () => window.print());
@@ -1883,6 +1789,8 @@ async function init() {
     renderControls();
     renderCV();
     renderProfileEdits();
+    setSaveStatus(!state.saveFailed);
+    if (state.photo && sync.mode === "on") sendLocalPhoto();
     // Les polices web arrivent après le premier rendu et changent la hauteur du CV : on remesure.
     if (document.fonts) document.fonts.ready.then(refitPage);
     window.addEventListener("beforeprint", () => {

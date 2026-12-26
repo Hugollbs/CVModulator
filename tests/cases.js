@@ -191,37 +191,6 @@ function fillState() {
   state.hidden.add("cabcd0003-2");
 }
 
-test("aller-retour export / import : la progression est identique", () => {
-  resetApp(fakeStorage());
-  fillState();
-  state.configs = [{ name: "Ma config", data: snapshot() }];
-  const exported = JSON.stringify(buildBackup());
-
-  resetApp(fakeStorage());
-  assert(applyBackup(JSON.parse(exported)), "l'import doit réussir");
-  same(JSON.stringify(buildBackup()), exported);
-});
-
-test("un import remplace tout : les clés absentes du fichier reviennent à zéro", () => {
-  resetApp(fakeStorage());
-  fillState();
-  assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: ["summary"] }, configs: [] }));
-  same(state.custom, []);
-  same(state.identity.name, "");
-  same(Object.keys(state.edits.fr), []);
-  same(state.github, "");
-  same([...state.checked], ["summary"]);
-});
-
-test("un fichier invalide est refusé sans rien modifier", () => {
-  resetApp(fakeStorage());
-  fillState();
-  const before = JSON.stringify(buildBackup());
-  assert(!applyBackup({ app: "autre" }));
-  assert(!applyBackup({ app: "cv-modulaire", state: { lang: "de", checked: [] } }));
-  same(JSON.stringify(buildBackup()), before);
-});
-
 test("charger une configuration restaure un élément ajouté supprimé depuis", () => {
   resetApp(fakeStorage());
   fillState();
@@ -490,40 +459,6 @@ test("supprimer la photo affichée bascule sur la première restante, y compris 
   });
 });
 
-test("importer une sauvegarde sans suppressions rend les éléments d'origine", () => {
-  resetApp(fakeStorage());
-  removeItem(BASE.education[0].id);
-  assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: [] }, configs: [] }));
-  same(state.deleted.size, 0);
-  same(CV.education.length, BASE.education.length);
-});
-
-// --- Partie partagée avec le serveur ---
-test("la partie du serveur remplace celle du navigateur sans toucher à la sélection", () => {
-  const storage = fakeStorage();
-  resetApp(storage);
-  state.edits.fr["summary"] = "Local";
-  state.checked = new Set(["summary"]);
-  state.onePage = true;
-  saveState();
-  const shared = { ...JSON.parse(JSON.stringify(sharedState())), edits: { fr: { summary: "Serveur" }, en: {} }, github: "github.com/x" };
-  resetApp(storage);
-  state.onePage = false;
-  loadState(shared);
-  same(state.edits.fr["summary"], "Serveur");
-  same(state.github, "github.com/x");
-  same([...state.checked], ["summary"]);
-  same(state.onePage, true);
-});
-
-test("premier passage sur un appareil : les ajouts du serveur sont là et cochés par « Tout »", () => {
-  resetApp(fakeStorage());
-  const shared = { custom: [{ id: "cabcd0009", kind: "edu", title: "Ajout" }], deleted: [BASE.education[0].id], edits: {}, profileEdits: {}, identity: {}, github: "" };
-  loadState(shared);
-  assert(isOn("cabcd0009"));
-  assert(!CV.education.some((e) => e.id === BASE.education[0].id));
-});
-
 // --- Textes par profil ---
 test("un texte modifié dans un profil n'apparaît pas dans un autre", () => {
   resetApp(fakeStorage());
@@ -588,26 +523,6 @@ test("sans profil actif, le nom du PDF porte « Perso »", () => {
   state.activeProfile = "";
   state.identity.name = "Camille Martin";
   same(pdfFileName(), "CV_Camille_Martin_Perso_FR");
-});
-
-// --- Sauvegarde versionnée ---
-test("la sauvegarde exportée porte le numéro de version courant", () => {
-  resetApp(fakeStorage());
-  same(buildBackup().version, BACKUP_VERSION);
-});
-
-test("une sauvegarde d'une version plus récente est refusée sans rien modifier", () => {
-  resetApp(fakeStorage());
-  state.checked = new Set(["summary"]);
-  assert(!applyBackup({ app: "cv-modulaire", version: BACKUP_VERSION + 1, state: { lang: "fr", checked: [] }, configs: [] }));
-  same([...state.checked], ["summary"]);
-});
-
-test("une ancienne sauvegarde (version 1, sans textes par profil) s'importe toujours", () => {
-  resetApp(fakeStorage());
-  assert(applyBackup({ app: "cv-modulaire", version: 1, state: { lang: "fr", checked: ["summary"] }, configs: [] }));
-  same(Object.keys(state.profileEdits).length, 0);
-  same(state.activeProfile, "");
 });
 
 // --- Contrôle qualité ---
