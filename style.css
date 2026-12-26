@@ -76,9 +76,12 @@ body {
 .hint { font-size: 12px; color: var(--slate-light); line-height: 1.5; }
 
 /* ---------- Aperçu A4 ---------- */
-.preview { padding: 32px; display: flex; justify-content: center; background: var(--ivory-medium); }
+/* flex-start : sinon la page est étirée à la hauteur de la fenêtre, et les mesures (« Tenir sur une page »,
+   lignes restantes) portent sur la fenêtre au lieu du contenu. */
+.preview { padding: 32px; display: flex; justify-content: center; align-items: flex-start; background: var(--ivory-medium); }
 
 .page {
+  flex-shrink: 0; /* garde la largeur A4 sur petit écran (l'aperçu défile) : mêmes retours à la ligne que le PDF */
   width: 210mm;
   min-height: 297mm;
   padding: 13mm 15mm;
@@ -136,7 +139,8 @@ body {
 .extra li:last-child { margin-bottom: 0; }
 
 /* ---------- Petits écrans ---------- */
-@media (max-width: 1100px) {
+/* 1240 px = panneau (380) + page A4 (794) + marges (64) : en dessous, les deux ne tiennent plus côte à côte. */
+@media (max-width: 1240px) {
   body { grid-template-columns: 1fr; }
   .sidebar { position: static; height: auto; }
   .preview { overflow-x: auto; justify-content: flex-start; }
@@ -162,6 +166,9 @@ body {
 /* Mention « à confirmer » sous un élément de la liste de contrôle */
 .badge { display: block; font-size: 11px; font-style: normal; color: var(--clay-dark); }
 .check { flex-wrap: wrap; }
+/* Base nulle : le texte prend la place restante à côté de la case au lieu de passer en entier à la ligne suivante. */
+.check > span { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.check:has(input[type="color"]) { align-items: center; }
 .check .badge { flex-basis: 100%; margin-left: 26px; }
 .extra li { break-inside: avoid; }
 .extra { list-style: disc; }
@@ -261,4 +268,3 @@ body {
 .chip-del:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Libellé de la photo importée : affichée, mais ce n'est pas un bouton */
 .chip.current { cursor: default; background: var(--slate); color: var(--ivory); border-color: var(--slate); }
-#profiles-restore { margin-bottom: 8px; }
