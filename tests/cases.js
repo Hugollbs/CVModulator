@@ -459,6 +459,46 @@ test("supprimer la photo affichée bascule sur la première restante, y compris 
   });
 });
 
+// --- Suppression de profils ---
+// Le CV d'exemple n'a que « Tout » et « Vide » : on ajoute un profil d'origine le temps du test.
+function withPreset(run) {
+  ALL_PROFILES.stage = { label: { fr: "Stage", en: "Internship" }, ids: ["summary"] };
+  try { run(); } finally { delete ALL_PROFILES.stage; }
+}
+
+test("un profil d'origine supprimé ne revient pas au rechargement, et annuler le rend avec ses textes", () => {
+  withPreset(() => {
+    const storage = fakeStorage();
+    resetApp(storage);
+    applyProfile("stage");
+    writableLayer()["summary"] = "Texte du stage";
+    const undo = deletePreset("stage");
+    same([state.activeProfile, Object.keys(state.profileEdits)], ["", []]);
+    saveState();
+    resetApp(storage);
+    loadState();
+    same(visiblePresets(), ["all", "empty"]);
+    undo();
+    same(visiblePresets(), ["all", "stage", "empty"].sort((a, b) => Object.keys(ALL_PROFILES).indexOf(a) - Object.keys(ALL_PROFILES).indexOf(b)));
+    same(shownText("summary", "origine"), "Texte du stage");
+  });
+});
+
+test("« Tout » et « Vide » restent affichés même si une sauvegarde les dit supprimés", () => {
+  resetApp(fakeStorage());
+  state.deleted = new Set(["profile:all", "profile:empty"]);
+  same(visiblePresets().filter((key) => PERMANENT_PROFILES.includes(key)).sort(), ["all", "empty"]);
+});
+
+test("un profil créé se supprime et se rétablit à sa place", () => {
+  resetApp(fakeStorage());
+  state.configs = ["A", "B", "C"].map((name) => ({ name, data: snapshot() }));
+  const undo = deleteConfig(1);
+  same(state.configs.map((c) => c.name), ["A", "C"]);
+  undo();
+  same(state.configs.map((c) => c.name), ["A", "B", "C"]);
+});
+
 // --- Textes par profil ---
 test("un texte modifié dans un profil n'apparaît pas dans un autre", () => {
   resetApp(fakeStorage());

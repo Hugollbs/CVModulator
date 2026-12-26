@@ -35,6 +35,8 @@ const PDF_NO_PROFILE = "Perso";
 const UNDO_DELAY_MS = 5000;
 // Profil « Vide » ajouté aux profils des données, sans modifier l'objet PROFILES.
 const ALL_PROFILES = { ...PROFILES, empty: { label: { fr: "Vide", en: "Empty" }, ids: [] } };
+// « Tout » et « Vide » servent à tout cocher ou décocher (et « Tout » au premier lancement) : on ne les supprime pas.
+const PERMANENT_PROFILES = ["all", "empty"];
 
 // Données d'origine : les ajouts de l'utilisateur sont fusionnés par-dessus à chaque changement (applyCustom).
 // Ce que les fonctions de validate.js ont besoin de savoir sur les données du CV (calculé à chaque appel : CV change avec les ajouts).
@@ -359,6 +361,8 @@ function textWithBreaks(parent, text) {
 // Trois niveaux, du plus prioritaire au moins prioritaire : texte modifié pour le profil actif,
 // texte modifié « global » (les modifications faites avant les profils, ou sans profil actif), texte d'origine.
 const presetProfileId = (key) => "p:" + key;
+const deletedProfileId = (key) => "profile:" + key; // préfixe : un élément du CV pourrait porter le même id
+const visiblePresets = () => Object.keys(ALL_PROFILES).filter((key) => PERMANENT_PROFILES.includes(key) || !state.deleted.has(deletedProfileId(key)));
 const configProfileId = (name) => "c:" + name;
 
 // Textes modifiés du profil actif pour la langue affichée (null si aucun profil n'est actif ou s'il n'en a pas encore).
@@ -491,13 +495,14 @@ function withDelete(button, name, onDelete) {
   return wrap;
 }
 
-// Rangée « Profils » : profils prédéfinis (data.js, non supprimables), puis profils créés (les configurations enregistrées).
+// Rangée « Profils » : profils d'origine (data.js) qui n'ont pas été supprimés, puis profils créés (les configurations enregistrées).
 // Un profil est une action (il coche un lot d'éléments), pas un état : pas d'aria-pressed.
 function renderProfiles() {
   const box = document.getElementById("profiles");
   box.replaceChildren();
-  Object.keys(ALL_PROFILES).forEach((key) => {
-    const apply = chip(t(ALL_PROFILES[key].label), () => {
+  visiblePresets().forEach((key) => {
+    const name = t(ALL_PROFILES[key].label);
+    const apply = chip(name, () => {
       applyProfile(key);
       saveState();
       renderCV();
@@ -506,12 +511,12 @@ function renderProfiles() {
       renderProfileEdits();
     });
     markActive(apply, presetProfileId(key));
-    box.appendChild(apply);
+    box.appendChild(PERMANENT_PROFILES.includes(key) ? apply : withDelete(apply, name, () => confirmDeleteProfile(name, () => deletePreset(key))));
   });
   state.configs.forEach((config, index) => {
     const load = chip(config.name, () => loadConfig(index));
     markActive(load, configProfileId(config.name));
-    box.appendChild(withDelete(load, config.name, () => deleteConfig(index)));
+    box.appendChild(withDelete(load, config.name, () => confirmDeleteProfile(config.name, () => deleteConfig(index))));
   });
 }
 
@@ -623,31 +628,57 @@ function loadConfig(index) {
   if (unknown > 0) notify(UI_TEXT.configMissing[state.lang].replace("{n}", String(unknown)), true);
 }
 
-function deleteConfig(index) {
-  if (!window.confirm(UI_TEXT.configDeleteConfirm[state.lang])) return;
-  const [removed] = state.configs.splice(index, 1);
-  const id = configProfileId(removed.name);
-  // Les textes modifiés de ce profil partent avec lui (sinon un futur profil du même nom les récupérerait) ; l'annulation les rend.
+// Oublie un profil supprimé ; renvoie de quoi annuler. Ses textes modifiés partent avec lui
+// (sinon un futur profil du même nom les récupérerait).
+function forgetProfile(id) {
   const removedEdits = state.profileEdits[id];
   delete state.profileEdits[id];
   const wasActive = state.activeProfile === id;
   if (wasActive) state.activeProfile = "";
-  saveConfigs();
-  saveState();
-  renderProfiles();
-  renderProfileEdits();
-  renderCV(); // les textes propres à ce profil ne doivent pas rester affichés
-  showUndoToast(UI_TEXT.profileDeleted[state.lang].replace("{name}", removed.name), () => {
-    if (state.configs.some((c) => c.name === removed.name)) return;
-    state.configs.splice(Math.min(index, state.configs.length), 0, removed);
+  return () => {
     if (removedEdits) state.profileEdits[id] = removedEdits;
     if (wasActive && state.activeProfile === "") state.activeProfile = id; // sauf si un autre profil a été choisi entre-temps
+  };
+}
+
+// Partie commune aux deux sortes de profils : confirmation, enregistrement, affichage et annulation.
+// `remove` supprime le profil et renvoie la fonction qui le rétablit.
+function confirmDeleteProfile(name, remove) {
+  if (!window.confirm(UI_TEXT.configDeleteConfirm[state.lang].replace("{name}", () => name))) return;
+  const refresh = () => {
     saveConfigs();
     saveState();
     renderProfiles();
     renderProfileEdits();
-    renderCV();
+    renderCV(); // les textes propres à ce profil ne doivent pas rester affichés
+  };
+  const undo = remove();
+  refresh();
+  showUndoToast(UI_TEXT.profileDeleted[state.lang].replace("{name}", () => name), () => {
+    undo();
+    refresh();
   });
+}
+
+// Profil créé : il quitte la liste.
+function deleteConfig(index) {
+  const [removed] = state.configs.splice(index, 1);
+  const restore = forgetProfile(configProfileId(removed.name));
+  return () => {
+    if (state.configs.some((c) => c.name === removed.name)) return;
+    state.configs.splice(Math.min(index, state.configs.length), 0, removed);
+    restore();
+  };
+}
+
+// Profil d'origine : data.js n'est pas réécrit, on retient seulement qu'il est supprimé.
+function deletePreset(key) {
+  state.deleted.add(deletedProfileId(key));
+  const restore = forgetProfile(presetProfileId(key));
+  return () => {
+    state.deleted.delete(deletedProfileId(key));
+    restore();
+  };
 }
 
 function setupConfigs() {
