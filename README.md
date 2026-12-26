@@ -29,6 +29,8 @@ Le bouton ouvre la fenêtre d'impression du navigateur. Réglages à choisir :
 - **Désactiver « En-têtes et pieds de page »** (sinon la date et l'adresse de la page s'impriment sur le CV).
 - Activer « Graphiques d'arrière-plan » si les couleurs des titres n'apparaissent pas.
 
+« Études en frise horizontale » place les formations côte à côte, de la plus ancienne à la plus récente d'après leur date de début ; chaque profil retient ce choix.
+
 L'option « Tenir sur une page » resserre d'abord les espaces et la photo sans toucher au texte, puis réduit le tout jusqu'à 50 % s'il le faut ; si cela ne suffit pas, un avertissement s'affiche sous le bouton d'export et il faut décocher des éléments.
 
 ## Fonctionnalités

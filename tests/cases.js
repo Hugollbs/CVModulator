@@ -390,6 +390,27 @@ test("photoSize : un format extrême est borné", () => {
   same(photoSize(0.1), photoSize(PHOTO_RATIO_MIN));
 });
 
+test("startMonth : mois/année, année seule, sans date", () => {
+  same([startMonth("09/2025 - 06/2028"), startMonth("2026 - 2027")], [2025 * 12 + 9, 2026 * 12 + 1]);
+  same(startMonth(""), Number.MAX_SAFE_INTEGER);
+});
+
+test("chronological : du plus ancien au plus récent, sans date à la fin", () => {
+  const dates = (d) => ({ fr: d, en: d });
+  const items = [{ id: "z" }, { id: "b", dates: dates("09/2025") }, { id: "a", dates: dates("09/2020") }];
+  same(chronological(items).map((i) => i.id), ["a", "b", "z"]);
+});
+
+test("la frise des études reste cochée avec « Tout » et « Vide », sans en faire partie", () => {
+  assert(!allIds().includes(EDU_TIMELINE_ID), "« Tout » ne l'active pas");
+  assert(knownIds().includes(EDU_TIMELINE_ID), "elle survit au rechargement");
+  state.checked = new Set([EDU_TIMELINE_ID]);
+  applyProfile("all");
+  assert(state.checked.has(EDU_TIMELINE_ID));
+  applyProfile("empty");
+  same([...state.checked], [EDU_TIMELINE_ID]);
+});
+
 // --- Photos masquées ---
 test("une ancienne sauvegarde avec des profils masqués se charge, et le masquage est oublié", () => {
   const storage = fakeStorage();

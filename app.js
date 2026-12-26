@@ -39,6 +39,10 @@ const CONFIGS_KEY = "cv-modulaire-configs-v1";
 // edits[langue][clé] = texte modifié ; la clé identifie un texte du CV (ex. "exp-dsin:title").
 const DEFAULT_LEVEL = "B2";
 const PDF_NO_PROFILE = "Perso";
+// « Études en frise » : un réglage d'affichage rangé avec les cases cochées, pour que chaque profil le retienne sans
+// ajouter de champ au serveur (il refuse les champs inconnus). Ce n'est pas un élément du CV.
+const EDU_TIMELINE_ID = "edu-timeline";
+const TIMELINE_MAX_COLUMNS = 4; // au-delà, la frise passe à la ligne
 const UNDO_DELAY_MS = 5000;
 // Profil « Vide » ajouté aux profils des données, sans modifier l'objet PROFILES.
 const ALL_PROFILES = { ...PROFILES, empty: { label: { fr: "Vide", en: "Empty" }, ids: [] } };
@@ -241,7 +245,7 @@ function applySaved(saved) {
   if (saved.deleted !== undefined) state.deleted = new Set(validIds(saved.deleted));
   if (saved.custom !== undefined) state.custom = validCustom(saved.custom, dataContext());
   if (saved.deleted !== undefined || saved.custom !== undefined) applyCustom();
-  const known = new Set(collectIds(true));
+  const known = new Set(knownIds());
   state.checked = new Set(validIds(saved.checked).filter((id) => known.has(id)));
   // Comme `checked`, remplacé à chaque chargement : une sauvegarde sans `hidden` (ancienne) laisse tout visible.
   const knownLines = new Set(collectLineIds());
@@ -305,6 +309,7 @@ function collectIds(withFlagged) {
   return ids;
 }
 const allIds = () => collectIds(false);
+const knownIds = () => [...collectIds(true), EDU_TIMELINE_ID]; // tout ce qui a le droit d'être dans `checked`
 
 // Lignes d'un élément de liste (séparées par « \n » dans `text`). Quand il y en a plusieurs, chacune a un id dérivé
 // (« assoc-ae-2 ») et peut être masquée à part, comme une puce d'expérience. Le nombre est celui de la langue la plus
@@ -318,7 +323,9 @@ const collectLineIds = () => CV.lists.flatMap((list) => list.items.flatMap(itemL
 
 function applyProfile(key) {
   const profile = ALL_PROFILES[key];
+  const timeline = isOn(EDU_TIMELINE_ID); // « Tout » et « Vide » changent le contenu, pas la mise en page
   state.checked = new Set(profile.ids === "all" ? allIds() : profile.ids);
+  if (timeline) state.checked.add(EDU_TIMELINE_ID);
   state.hidden = new Set();
   state.activeProfile = presetProfileId(key);
 }
@@ -595,7 +602,7 @@ function applyConfig(index) {
   const config = state.configs[index];
   if (!config) return null;
   restoreCustom(config.data);
-  const known = new Set(collectIds(true));
+  const known = new Set(knownIds());
   const unknown = config.data.checked.filter((id) => !known.has(id)).length;
   return applySaved(config.data) ? unknown : null;
 }
@@ -1215,6 +1222,7 @@ function layoutControls() {
   const box = group(UI_TEXT.layout[state.lang]);
   box.appendChild(stateCheckbox(UI_TEXT.onePage[state.lang], state, "onePage"));
   box.appendChild(stateCheckbox(UI_TEXT.subtitle[state.lang], state, "showSubtitle", { id: "subtitle" }));
+  box.appendChild(itemCheckbox(EDU_TIMELINE_ID, UI_TEXT.eduTimeline[state.lang]));
 
   const color = el("label", "check");
   const picker = document.createElement("input");
@@ -1632,11 +1640,44 @@ function renderExperience(cv) {
   cv.appendChild(section);
 }
 
+// Date de début d'un texte comme « 09/2025 - 06/2028 » ou « 2026 - 2027 », en mois. Sans année : après tout le reste.
+function startMonth(dates) {
+  const match = dates.match(/(?:(\d{1,2})\/)?((?:19|20)\d\d)/);
+  return match ? Number(match[2]) * 12 + Number(match[1] || 1) : Number.MAX_SAFE_INTEGER;
+}
+
+// Du plus ancien au plus récent, d'après la date affichée (donc modifiée, le cas échéant).
+function chronological(items) {
+  const start = (item) => startMonth(item.dates ? shownText(item.id + ":dates", t(item.dates)) : "");
+  return [...items].sort((a, b) => start(a) - start(b));
+}
+
+// Frise horizontale : une colonne par formation, avec les mêmes textes modifiables que la liste.
+function timelineNode(items) {
+  const timeline = el("div", "timeline");
+  timeline.style.setProperty("--columns", String(Math.min(items.length, TIMELINE_MAX_COLUMNS)));
+  chronological(items).forEach((e) => {
+    const step = el("div", "step");
+    step.appendChild(datesNode(e.id + ":dates", e.dates ? t(e.dates) : ""));
+    step.appendChild(el("h4")).appendChild(editable("span", "", e.id + ":title", t(e.title), "title"));
+    if (e.org) step.appendChild(editable("p", "org", e.id + ":org", t(e.org), "org"));
+    const detail = e.detail ? t(e.detail) : "";
+    if (detail) step.appendChild(editable("p", "detail", e.id + ":detail", detail, "detail"));
+    timeline.appendChild(step);
+  });
+  return timeline;
+}
+
 function renderEducation(cv) {
   const items = CV.education.filter((e) => isOn(e.id));
   if (items.length === 0) return;
   const section = el("section", "cv-section");
   section.appendChild(el("h2", "", t(CV.labels.education)));
+  if (isOn(EDU_TIMELINE_ID)) {
+    section.appendChild(timelineNode(items));
+    cv.appendChild(section);
+    return;
+  }
   items.forEach((e) => {
     const block = el("div", "entry");
     block.appendChild(entryRow(e));

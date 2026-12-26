@@ -138,6 +138,15 @@ body {
 .entry li { margin: 0.3mm 0; }
 .detail { margin: 0; }
 .extra { margin: 0; padding-left: 5mm; }
+
+/* Études en frise : le trait est la bordure haute de chaque colonne. Les colonnes se touchent (marge intérieure à
+   droite, pas de column-gap) pour qu'il soit continu ; un point marque le début de chaque formation. */
+.timeline { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); row-gap: 3mm; padding-top: 1.2mm; break-inside: avoid; }
+.step { position: relative; padding: calc(2.6mm - 0.8mm * var(--tight)) 4mm 0 0; border-top: 0.4mm solid var(--cv-title); }
+.step::before { content: ""; position: absolute; left: 0; top: -1.5mm; width: 1.8mm; height: 1.8mm; border: 0.4mm solid var(--cv-title); border-radius: 50%; background: #fff; }
+.step h4 { margin: 0; font-size: 1em; font-weight: 600; }
+.step p { margin: 0; }
+.step .dates { display: block; font-size: 9pt; }
 /* Un élément suivi de sous-puces s'écarte plus du suivant que ses sous-puces entre elles : on voit ce qui va ensemble */
 .extra > li { margin-bottom: calc(1.2mm - 0.4mm * var(--tight)); }
 .extra > li:has(> .sub) { margin-bottom: calc(2.2mm - 1mm * var(--tight)); }
