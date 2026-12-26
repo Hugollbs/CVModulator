@@ -120,6 +120,7 @@ const UI_TEXT = {
   fields: {
     title: { fr: "Intitulé", en: "Title" },
     org: { fr: "Structure / lieu (facultatif)", en: "Organisation / place (optional)" },
+    environment: { fr: "Environnement technique (facultatif)", en: "Tech stack (optional)" },
     dates: { fr: "Dates (facultatif)", en: "Dates (optional)" },
     detail: { fr: "Détail (facultatif)", en: "Detail (optional)" },
     label: { fr: "Libellé", en: "Label" },

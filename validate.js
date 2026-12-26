@@ -23,7 +23,7 @@ const CUSTOM_FIELDS = {
   exp: { title: "line", org: "line", dates: "line", flag: "line" },
   bullet: { text: "long" },
   edu: { title: "line", org: "line", dates: "line", detail: "long" },
-  item: { label: "line", text: "multiline", dates: "line", flag: "line" },
+  item: { label: "line", org: "line", text: "multiline", dates: "line", flag: "line" },
   lang: { text: "line" },
   summary: { text: "long", label: "line" },
 };

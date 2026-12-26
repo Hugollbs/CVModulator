@@ -459,6 +459,17 @@ test("supprimer la photo affichée bascule sur la première restante, y compris 
   });
 });
 
+test("l'environnement d'un élément ajouté est gardé et affiché, en français et en anglais", () => {
+  resetApp(fakeStorage());
+  const list = BASE.lists[0].id;
+  const items = [{ id: "cabcd0007", kind: "item", list, label: "Outil", org: "Java 17 ", orgEn: "" }, { id: "cabcd0008", kind: "item", list, label: "Sans" }];
+  state.custom = validCustom(items, dataContext());
+  applyCustom();
+  const find = (id) => CV.lists[0].items.find((i) => i.id === id);
+  same(find("cabcd0007").org, { fr: "Java 17", en: "Java 17" });
+  same(find("cabcd0008").org, undefined, "sans environnement, pas de tiret");
+});
+
 // --- Suppression de profils ---
 // Le CV d'exemple n'a que « Tout » et « Vide » : on ajoute un profil d'origine le temps du test.
 function withPreset(run) {

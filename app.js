@@ -205,7 +205,7 @@ function applyCustom() {
     ...list,
     items: [
       ...kept(list.items),
-      ...of("item").filter((c) => c.list === list.id).map((c) => ({ id: c.id, custom: true, bullets: c.bullets, label: pair(c, "label"), text: pair(c, "text"), dates: optional(c, "dates"), flag: optional(c, "flag") })),
+      ...of("item").filter((c) => c.list === list.id).map((c) => ({ id: c.id, custom: true, bullets: c.bullets, label: pair(c, "label"), org: optional(c, "org"), text: pair(c, "text"), dates: optional(c, "dates"), flag: optional(c, "flag") })),
     ],
   }));
 
@@ -1419,7 +1419,8 @@ function listControls(list) {
     });
   });
   const hint = UI_TEXT.addHint[state.lang] + " " + UI_TEXT.multilineHint[state.lang];
-  box.appendChild(addForm("list-" + list.id, UI_TEXT.add[state.lang], [FIELD("label", true), FIELD("dates"), FIELD("text", false, "multiline", true)], (v) => addCustom({ kind: "item", list: list.id, ...v }), hint));
+  const environment = { ...FIELD("org"), label: UI_TEXT.fields.environment }; // même champ que « Structure », autre sens ici
+  box.appendChild(addForm("list-" + list.id, UI_TEXT.add[state.lang], [FIELD("label", true), environment, FIELD("dates"), FIELD("text", false, "multiline", true)], (v) => addCustom({ kind: "item", list: list.id, ...v }), hint));
   return box;
 }
 
