@@ -416,6 +416,27 @@ function readText(node) {
   return clone.textContent.trim();
 }
 
+// Cases du panneau qui correspondent à un texte du CV, de la plus précise à la plus générale :
+// « assoc-ae:text1 » -> la case de sa 2e ligne (« assoc-ae-2 »), sinon celle de l'élément (« assoc-ae »).
+function controlIds(key) {
+  if (CV.summary.variants.some((v) => v.key === key)) return [CV.summary.id];
+  const [id, field = ""] = key.split(":");
+  const line = field.match(/^text(\d+)$/);
+  return line ? [id + "-" + (Number(line[1]) + 1), id] : [id];
+}
+
+// Fait défiler le panneau pour mettre la case du texte cliqué à la même hauteur que lui, et la surligne.
+// Seul le panneau défile : sur petit écran, où il n'a pas son propre défilement, la page ne bouge pas.
+function showControl(node) {
+  const panel = document.getElementById("controls");
+  const boxes = [...panel.querySelectorAll("[data-control]")];
+  const box = controlIds(node.dataset.key).map((id) => boxes.find((b) => b.dataset.control === id)).find(Boolean);
+  boxes.forEach((b) => b.classList.toggle("located", b === box));
+  if (!box) return;
+  // Sans animation : le panneau est très long, un défilement progressif ferait attendre.
+  panel.closest(".sidebar").scrollBy(0, box.getBoundingClientRect().top - node.getBoundingClientRect().top);
+}
+
 function setupEditing() {
   const cv = document.getElementById("cv");
   const target = (event) => (event.target instanceof Element ? event.target.closest("[data-key]") : null);
@@ -437,6 +458,11 @@ function setupEditing() {
     renderProfileEdits();
     saveStateSoon();
     updateQualitySoon();
+  });
+
+  cv.addEventListener("click", (event) => {
+    const node = target(event);
+    if (node) showControl(node);
   });
 
   // Fermeture de l'onglet en pleine édition : on écrit ce qui est en attente.
@@ -720,6 +746,7 @@ function chip(text, onClick, opts = {}) {
 // Case à cocher : `get` lit l'état, `set` l'écrit. `opts` : className, flag (mention « à confirmer »), enabled (fonction).
 function checkbox(label, get, set, opts = {}) {
   const wrapper = el("label", opts.className ? "check " + opts.className : "check");
+  if (opts.id) wrapper.dataset.control = opts.id; // pour retrouver la case depuis le CV (showControl)
   const input = document.createElement("input");
   input.type = "checkbox";
   input.addEventListener("change", () => set(input.checked));
@@ -740,7 +767,7 @@ function itemCheckbox(id, label, opts) {
     saveState();
     renderCV();
     syncControls();
-  }, opts);
+  }, { ...opts, id });
 }
 
 // Case liée à un booléen de l'état (target[key]).
@@ -1210,7 +1237,7 @@ function openCropper(img) {
 function layoutControls() {
   const box = group(UI_TEXT.layout[state.lang]);
   box.appendChild(stateCheckbox(UI_TEXT.onePage[state.lang], state, "onePage"));
-  box.appendChild(stateCheckbox(UI_TEXT.subtitle[state.lang], state, "showSubtitle"));
+  box.appendChild(stateCheckbox(UI_TEXT.subtitle[state.lang], state, "showSubtitle", { id: "subtitle" }));
 
   const color = el("label", "check");
   const picker = document.createElement("input");
@@ -1425,7 +1452,7 @@ function listControls(list) {
         saveState();
         renderCV();
         syncControls();
-      }, { className: "child", enabled: () => isOn(item.id) }));
+      }, { id: lineId, className: "child", enabled: () => isOn(item.id) }));
     });
     bulletControls(box, item.id, addedBullets(item));
   });

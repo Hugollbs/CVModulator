@@ -271,3 +271,5 @@ body {
 .chip-del:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Libellé de la photo importée : affichée, mais ce n'est pas un bouton */
 .chip.current { cursor: default; background: var(--slate); color: var(--ivory); border-color: var(--slate); }
+/* Case du texte cliqué dans le CV */
+.check.located { background: var(--ivory-dark); border-radius: 6px; box-shadow: 0 0 0 4px var(--ivory-dark); }

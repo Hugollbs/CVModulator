@@ -491,6 +491,13 @@ test("une puce s'ajoute sous un élément de liste, d'origine ou ajouté, et par
   same(added(origin), ["cabcd0012"], "et revient avec lui");
 });
 
+test("un texte du CV mène à la case de sa ligne, sinon à celle de son élément", () => {
+  same(controlIds("assoc-ae:text1"), ["assoc-ae-2", "assoc-ae"]);
+  same(controlIds("assoc-ae:label"), ["assoc-ae"]);
+  same(controlIds("cabcd0001"), ["cabcd0001"], "puce");
+  same(controlIds(CV.summary.variants[0].key), [CV.summary.id], "présentation");
+});
+
 // --- Suppression de profils ---
 // Le CV d'exemple n'a que « Tout » et « Vide » : on ajoute un profil d'origine le temps du test.
 function withPreset(run) {
