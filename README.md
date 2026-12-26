@@ -43,7 +43,6 @@ L'option « Tenir sur une page » réduit la taille du texte jusqu'à 50 % ; si 
 - Export PDF : le nom de fichier proposé est `CV_Prénom_Nom_profil_LANGUE`.
 - Sécurité d'usage : suppression d'un profil annulable pendant 5 s, sauvegarde JSON versionnée.
 - Contrôle qualité en direct : lignes restantes sur la page, puces de plus de 2 lignes, mots creux, doublons entre sections, format du téléphone.
-- Mode offre : colle une annonce, les mots-clés sont extraits et chaque bloc est noté en local (aucune requête réseau) ; un bouton génère un prompt à copier dans Claude.
 
 ## Confidentialité
 
@@ -71,7 +70,6 @@ Sans dépendance : `node tests/run.mjs` (Node 20 ou plus), ou ouvrir `tests.html
 | `i18n.js` | Textes de l'interface (français / anglais) et séparateurs |
 | `validate.js` | Validation et nettoyage des données (fonctions pures) |
 | `quality.js` | Règles du contrôle qualité (mots creux, doublons, téléphone), fonctions pures |
-| `offer.js` | Mode offre : mots-clés, score des blocs, prompt (fonctions pures) |
 | `app.js` | Logique : état, stockage, rendu, édition, profils, recadrage de la photo, export |
 | `fonts/` | Polices Inter et Newsreader (licence OFL) hébergées avec le site |
 | `tests/`, `tests.html` | Tests sans dépendance |
@@ -93,7 +91,7 @@ A dependency-free web app to build a tailored CV: tick the items you want, pick 
 1. Open `index.html` in a browser (double-click, or `python3 -m http.server` then http://localhost:8000).
 2. Add your content with the "+ Add" buttons; click any text in the CV to edit it (or Tab to it and type; Enter confirms).
 3. Tick / untick items, choose the language, import a photo (JPEG, PNG or WebP, 8 MB max) and crop it (landscape, square or 3:4 portrait, zoom, drag or arrow keys).
-4. Texts you edit while a profile is active apply to that profile only. Paste a job posting in "Job posting mode" to score your blocks locally. Live quality checks flag long bullets, filler words, duplicates and phone format.
+4. Texts you edit while a profile is active apply to that profile only. Live quality checks flag long bullets, filler words, duplicates and phone format.
 5. Save the current selection as a named profile ("Create"); × deletes a profile you created, and only hides a built-in one. Export / import a JSON backup from the "Backup" section.
 6. Click "Export as PDF" and, in the print dialog, choose "Save as PDF", paper size A4, no margins, scale 100%, **headers and footers off**.
 
