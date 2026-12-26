@@ -6,11 +6,16 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CV modulaire</title>
-  <link rel="stylesheet" href="style.css?v=20261226k">
+  <link rel="stylesheet" href="style.css?v=20261226l">
 </head>
 <body>
   <aside class="sidebar">
     <h1 class="brand">CV modulaire</h1>
+    <div class="export">
+      <button type="button" class="primary" id="export-btn"></button>
+      <p class="hint" id="export-hint"></p>
+      <p class="error" id="fit-warning" role="status"></p>
+    </div>
     <p class="hint" id="save-status" role="status"></p>
     <p class="hint" id="notice" role="status" aria-live="polite"></p>
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
@@ -41,12 +46,6 @@
     </div>
 
     <div id="controls"></div>
-
-    <div class="export">
-      <button type="button" class="primary" id="export-btn"></button>
-      <p class="hint" id="export-hint"></p>
-      <p class="error" id="fit-warning" role="status"></p>
-    </div>
   </aside>
 
   <main class="preview">

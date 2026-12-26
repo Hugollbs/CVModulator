@@ -70,7 +70,7 @@ body {
 .check input:disabled + span { opacity: 0.4; }
 .check input:focus-visible, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-.export { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--ivory-dark); }
+.export { margin-bottom: 20px; padding-bottom: 8px; border-bottom: 1px solid var(--ivory-dark); }
 .primary { width: 100%; border: 0; border-radius: 10px; background: var(--clay); color: #fff; font: inherit; font-weight: 600; padding: 12px; cursor: pointer; }
 .primary:hover { background: var(--clay-dark); }
 .hint { font-size: 12px; color: var(--slate-light); line-height: 1.5; }
