@@ -74,6 +74,10 @@ body {
 .primary { width: 100%; border: 0; border-radius: 10px; background: var(--clay); color: #fff; font: inherit; font-weight: 600; padding: 12px; cursor: pointer; }
 .primary:hover { background: var(--clay-dark); }
 .hint { font-size: 12px; color: var(--slate-light); line-height: 1.5; }
+/* Indications du panneau masquées tant que la case n'est pas cochée. L'état de l'enregistrement et les messages restent visibles. */
+.sidebar:not(:has(#help-toggle:checked)) :is(.hint:not(#save-status, #notice), #quality-block) { display: none; }
+.help-toggle { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; font-size: 12px; color: var(--slate); cursor: pointer; }
+html[lang="fr"] .help-toggle [lang="en"], html[lang="en"] .help-toggle [lang="fr"] { display: none; }
 
 /* ---------- Aperçu A4 ---------- */
 /* flex-start : sinon la page est étirée à la hauteur de la fenêtre, et les mesures (« Tenir sur une page »,
