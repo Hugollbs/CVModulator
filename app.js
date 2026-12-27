@@ -798,6 +798,11 @@ function addCustom(entry) {
   state.custom = next;
   applyCustom();
   state.checked.add(id);
+  // Une présentation qu'on vient d'écrire doit se voir : on la choisit et on coche sa section.
+  if (entry.kind === "summary") {
+    state.summaryChoice = id;
+    state.checked.add(CV.summary.id);
+  }
   if (entry.kind === "lang" && entry.level) state.levels[id] = DEFAULT_LEVEL;
   saveState();
   renderControls();
