@@ -3,9 +3,6 @@
 // enregistré dans son navigateur, et peut être exporté / importé en JSON (« sauvegarde »).
 // Chaque texte existe en français (fr) et en anglais (en).
 
-// Niveaux proposés par le curseur des langues (un item avec `level` = niveau par défaut).
-const LANGUAGE_LEVELS = ["B1", "B2", "C1", "C2"];
-
 const CV = {
   name: "CAMILLE MARTIN",
   // Aucune photo fournie : chacun importe la sienne.

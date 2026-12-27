@@ -236,7 +236,7 @@ test("le profil « Vide » n'est pas ajouté à l'objet PROFILES des données", 
 function fakeDocument() {
   const makeText = (text) => ({ textContent: text, childNodes: [] });
   const makeElement = () => {
-    const node = { className: "", dataset: {}, childNodes: [] };
+    const node = { className: "", dataset: {}, childNodes: [], classList: { toggle: () => {} } };
     node.appendChild = (child) => { node.childNodes.push(child); return child; };
     node.append = (...children) => children.forEach((child) => node.appendChild(child));
     node.setAttribute = () => {};
@@ -681,6 +681,71 @@ test("checkPhone : formats français, +33 en anglais, erreurs courantes", () => 
   same(checkPhone("12345", "fr"), "invalid");
   same(checkPhone("", "fr"), "empty");
   same(checkPhone("+44 20 7946 0958", "en"), null);
+});
+
+// --- Création d'un CV depuis une page vide ---
+// Ajoute un élément sans page : l'affichage, fait en dernier par addCustom, échoue ici et ne compte pas.
+function addWithoutPage(entry) {
+  const before = state.custom.length;
+  try { addCustom(entry); } catch { /* pas de panneau ni de page dans les tests */ }
+  same(state.custom.length, before + 1, "l'élément est ajouté");
+  return state.custom.at(-1).id;
+}
+
+test("ajouter une langue coche la section Langues", () => {
+  resetApp(fakeStorage());
+  applyProfile("empty");
+  const id = addWithoutPage({ kind: "lang", text: "Anglais", level: true });
+  assert(isOn(CV.languages.id) && isOn(id), "la langue ajoutée doit être visible");
+});
+
+test("un champ facultatif oublié se complète après coup, dans les deux langues", () => {
+  resetApp(fakeStorage());
+  const id = addWithoutPage({ kind: "exp", title: "Stagiaire", org: "", dates: "" });
+  setEdit(id + ":dates", "", "2025");
+  assert(fillCustomField(id + ":dates", "2025"));
+  const job = CV.experience.find((j) => j.id === id);
+  same(job.dates, { fr: "2025", en: "2025" });
+  assert(!Object.hasOwn(state.edits.fr, id + ":dates"), "le texte est dans l'élément, pas en double");
+  assert(!fillCustomField(id + ":title", "Autre"), "un champ déjà rempli reste une modification par langue");
+});
+
+test("un champ facultatif vidé reste vide après rechargement", () => {
+  const storage = fakeStorage();
+  resetApp(storage);
+  const job = CV.experience[0];
+  setEdit(job.id + ":dates", t(job.dates), "");
+  saveState();
+  state.edits = validEdits(null);
+  loadState();
+  same(fieldText(CV.experience[0], "dates"), "");
+});
+
+test("moveItem change l'ordre, qui survit au rechargement et à une suppression annulée", () => {
+  const storage = fakeStorage();
+  resetApp(storage);
+  const ids = () => CV.education.map((e) => e.id);
+  const [first, second, ...rest] = ids();
+  assert(!moveItem("education", CV.education, first, -1), "le premier ne peut pas monter");
+  assert(moveItem("education", CV.education, second, -1));
+  same(ids(), [second, first, ...rest]);
+  saveState();
+  state.edits = validEdits(null);
+  applyCustom();
+  same(ids(), [first, second, ...rest], "sans ordre enregistré : ordre d'origine");
+  loadState();
+  same(ids(), [second, first, ...rest]);
+  const undo = removeItem(second);
+  undo();
+  same(ids(), [second, first, ...rest]);
+  const added = addWithoutPage({ kind: "edu", title: "Master" });
+  same(ids(), [second, first, ...rest, added], "un nouvel élément arrive à la fin");
+});
+
+test("les niveaux de langue vont de A1 à C2", () => {
+  resetApp(fakeStorage());
+  const id = addWithoutPage({ kind: "lang", text: "Italien", level: true });
+  same(validLevels({ [id]: "A1" }, dataContext()), { [id]: "A1" });
 });
 
 // --- Exécution ---
