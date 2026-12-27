@@ -19,6 +19,8 @@ Version anglaise : [aperçu](docs/apercu-en.png).
 3. Cocher / décocher les éléments, choisir la langue, importer une photo (JPEG, PNG ou WebP, 8 Mo maximum) : une fenêtre permet de la recadrer (paysage, carré, portrait 3:4 ou rond, zoom, déplacement à la souris, au doigt ou aux flèches du clavier).
 4. Cliquer sur « Exporter en PDF » (voir ci-dessous).
 
+Les textes d'aide et le contrôle qualité sont masqués : la case « Afficher les indications », en haut du panneau, les fait apparaître.
+
 ## Export PDF
 
 Le bouton ouvre la fenêtre d'impression du navigateur. Réglages à choisir :

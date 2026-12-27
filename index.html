@@ -6,11 +6,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CV modulaire</title>
-  <link rel="stylesheet" href="style.css?v=20261226m">
+  <link rel="stylesheet" href="style.css?v=20261227a">
 </head>
 <body>
   <aside class="sidebar">
     <h1 class="brand">CV modulaire</h1>
+    <label class="help-toggle"><input type="checkbox" id="help-toggle"> <span lang="fr">Afficher les indications</span><span lang="en">Show tips</span></label>
     <div class="export">
       <button type="button" class="primary" id="export-btn"></button>
       <p class="hint" id="export-hint"></p>
@@ -40,7 +41,7 @@
 
     <p class="hint block" id="edit-hint"></p>
 
-    <div class="block">
+    <div class="block" id="quality-block">
       <p class="label" id="label-quality"></p>
       <div id="quality"></div>
     </div>
