@@ -1717,8 +1717,13 @@ function renderLists(cv, onlyIds) {
           sub.appendChild(subItem);
         });
       } else if (text) {
-        li.appendChild(document.createTextNode(SEPARATORS.label[state.lang]));
-        li.appendChild(editable("span", "", item.id + ":text", text, "text"));
+        const phrase = editable("span", "", item.id + ":text", text, "text");
+        if (item.dates || item.org) {
+          // Le titre occupe toute sa ligne (dates à droite) : « : texte » commencerait la suivante par deux-points.
+          const subItem = el("li");
+          subItem.appendChild(phrase);
+          sub.appendChild(subItem);
+        } else li.append(document.createTextNode(SEPARATORS.label[state.lang]), phrase);
       }
       addedBullets(item).filter((b) => isOn(b.id)).forEach((b) => {
         const subItem = el("li");
