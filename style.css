@@ -190,7 +190,7 @@ html[lang="fr"] .help-toggle [lang="en"], html[lang="en"] .help-toggle [lang="fr
 .extra { list-style: disc; }
 
 
-/* Curseur de niveau de langue (B1 à C2) */
+/* Curseur de niveau de langue (A1 à C2) */
 .level { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px 52px; font-size: 12px; color: var(--cloud); }
 .level input { flex: 1; accent-color: var(--clay); min-width: 0; }
 .level-value { min-width: 24px; text-align: right; font-weight: 600; color: var(--slate); }
@@ -204,6 +204,15 @@ html[lang="fr"] .help-toggle [lang="en"], html[lang="en"] .help-toggle [lang="fr
 .edit { outline: none; border-radius: 2px; }
 .edit:hover { outline: 1px dashed var(--clay); outline-offset: 2px; }
 .edit:focus { outline: 2px solid var(--clay); outline-offset: 2px; background: #fff7f2; }
+/* Champs facultatifs vides : rappel grisé, à l'écran seulement (ni imprimé, ni compté dans la hauteur de la page). */
+.edit-empty { cursor: text; }
+.edit-empty::before { content: attr(data-empty); color: var(--cloud); font-weight: 400; }
+.missing { display: none; }
+.missing .edit { margin-left: 3mm; font-size: 9pt; font-weight: 400; color: var(--cv-muted); }
+:is(.entry, .step, .extra > li):is(:hover, :focus-within) .missing, .missing:has(.edit:not(.edit-empty)) { display: inline; }
+/* !important : doit l'emporter sur l'affichage au survol. */
+.page.measuring :is(.edit-empty, .missing:not(:has(.edit:not(.edit-empty)))) { display: none !important; }
+@media print { .page :is(.edit-empty, .missing:not(:has(.edit:not(.edit-empty)))) { display: none !important; } }
 .chip[aria-current="true"] { border-color: var(--clay); box-shadow: 0 0 0 1px var(--clay); }
 /* Contrôle qualité : puce trop longue soulignée à l'écran seulement. */
 .quality-list { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.5; color: var(--slate); }
@@ -234,6 +243,12 @@ html[lang="fr"] .help-toggle [lang="en"], html[lang="en"] .help-toggle [lang="fr
 /* « × » de suppression au bout de chaque élément du panneau */
 .remove { flex-shrink: 0; margin-left: auto; border: 0; border-radius: 6px; background: none; padding: 0 6px; font: inherit; font-size: 15px; line-height: 1.3; color: var(--cloud); cursor: pointer; }
 .remove:hover { color: #bf4d43; }
+/* « ↑ » et « ↓ » : changer l'ordre */
+.check > .moves { flex: 0 0 auto; margin-left: auto; }
+.moves + .remove { margin-left: 0; }
+.move { border: 0; border-radius: 6px; background: none; padding: 0 5px; font: inherit; font-size: 13px; font-weight: 400; line-height: 1.3; color: var(--cloud); cursor: pointer; }
+.move:hover { color: var(--slate); }
+.move[aria-disabled="true"] { opacity: 0.25; cursor: default; }
 .text-input { width: 100%; margin: 4px 0 6px; border: 1px solid var(--ivory-dark); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; background: #fff; color: var(--slate); }
 
 /* Même graisse partout : <strong> est « bolder » par défaut, donc plus lourd quand il est dans un <h4> */
@@ -244,7 +259,7 @@ html[lang="fr"] .help-toggle [lang="en"], html[lang="en"] .help-toggle [lang="fr
 .add > summary { display: inline-block; list-style: none; cursor: pointer; }
 .add > summary::-webkit-details-marker { display: none; }
 .add form { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--ivory-dark); border-radius: 8px; }
-.add .field { display: block; margin-bottom: 4px; font-size: 12px; color: var(--cloud); }
+.field { display: block; margin-bottom: 4px; font-size: 12px; color: var(--cloud); }
 .add textarea.text-input { resize: vertical; }
 #notice:empty { display: none; }
 

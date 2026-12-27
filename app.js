@@ -1,9 +1,9 @@
 // Interface : cases à cocher (panneau de gauche) + rendu du CV (aperçu A4 à droite).
 
 // Les données du CV viennent de data.js : si elles manquent, on le dit au lieu d'afficher une page blanche.
-if (typeof CV === "undefined" || typeof PROFILES === "undefined" || typeof LANGUAGE_LEVELS === "undefined") {
-  showFatal("Erreur : data.js est absent ou incomplet (CV, PROFILES et LANGUAGE_LEVELS sont attendus). / data.js is missing or incomplete (CV, PROFILES and LANGUAGE_LEVELS are expected).");
-  throw new Error("data.js : CV, PROFILES ou LANGUAGE_LEVELS manquant");
+if (typeof CV === "undefined" || typeof PROFILES === "undefined") {
+  showFatal("Erreur : data.js est absent ou incomplet (CV et PROFILES sont attendus). / data.js is missing or incomplete (CV and PROFILES are expected).");
+  throw new Error("data.js : CV ou PROFILES manquant");
 }
 
 // Le stockage est dans une variable pour que les tests puissent le remplacer (sans toucher aux vraies données).
@@ -42,6 +42,10 @@ const PDF_NO_PROFILE = "Perso";
 // « Études en frise » : un réglage d'affichage rangé avec les cases cochées, pour que chaque profil le retienne sans
 // ajouter de champ au serveur (il refuse les champs inconnus). Ce n'est pas un élément du CV.
 const EDU_TIMELINE_ID = "edu-timeline";
+// Ordre choisi par l'utilisateur : edits.fr["order:<groupe>"] = ids séparés par des virgules. Rangé avec les textes modifiés
+// pour la même raison que la frise : le serveur refuse les champs inconnus. Il vaut pour les deux langues.
+const ORDER_KEY = "order";
+const orderKey = (group) => ORDER_KEY + ":" + group;
 const TIMELINE_MAX_COLUMNS = 4; // au-delà, la frise passe à la ligne
 const UNDO_DELAY_MS = 5000;
 // Profil « Vide » ajouté aux profils des données, sans modifier l'objet PROFILES.
@@ -54,10 +58,10 @@ const PERMANENT_PROFILES = ["all", "empty"];
 function dataContext() {
   return {
     levelItemIds: CV.languages.items.filter((l) => l.level).map((l) => l.id),
-    levelOptions: LANGUAGE_LEVELS,
+    levelOptions: LANGUAGE_SCALE,
     listIds: BASE.lists.map((l) => l.id),
     parentIds: [...BASE.experience, ...BASE.lists.flatMap((l) => l.items)].map((parent) => parent.id),
-    editBases: new Set([...collectIds(true), "subtitle", ...CV.summary.variants.map((v) => v.key)]),
+    editBases: new Set([...collectIds(true), ORDER_KEY, "subtitle", ...CV.summary.variants.map((v) => v.key)]),
   };
 }
 
@@ -191,7 +195,28 @@ function shortLabel(text, max = 30) {
   return (space > 0 ? cut.slice(0, space) : cut) + "…";
 }
 
-// Reconstruit CV.* = données d'origine - suppressions + ajouts.
+// Trie les éléments d'un groupe selon l'ordre choisi ; ceux qui n'y sont pas (ajoutés depuis) restent à la fin.
+function inOrder(group, items) {
+  const ids = (state.edits.fr[orderKey(group)] || "").split(",");
+  const rank = (item) => (ids.includes(item.id) ? ids.indexOf(item.id) : ids.length);
+  return [...items].sort((a, b) => rank(a) - rank(b));
+}
+
+// Échange un élément avec son voisin (step : -1 = monter, 1 = descendre). Renvoie false si c'est impossible.
+function moveItem(group, items, id, step) {
+  const ids = items.map((item) => item.id);
+  const from = ids.indexOf(id);
+  const to = from + step;
+  if (from < 0 || to < 0 || to >= ids.length) return false;
+  [ids[from], ids[to]] = [ids[to], ids[from]];
+  const order = ids.join(",");
+  if (order.length > LIMITS.text) return false; // validEdits refuserait ce texte au prochain chargement
+  state.edits.fr[orderKey(group)] = order;
+  applyCustom();
+  return true;
+}
+
+// Reconstruit CV.* = données d'origine - suppressions + ajouts, dans l'ordre choisi.
 function applyCustom() {
   const same = (value) => ({ fr: value, en: value });
   const pair = (c, field) => ({ fr: c[field], en: c[field + "En"] || c[field] });
@@ -208,24 +233,24 @@ function applyCustom() {
     const job = jobs.find((j) => j.id === c.parent);
     if (job) job.bullets.push(addedBullet(c));
   });
-  CV.experience = jobs;
+  CV.experience = inOrder("experience", jobs.map((job) => ({ ...job, bullets: inOrder(job.id, job.bullets) })));
 
-  CV.education = [
+  CV.education = inOrder("education", [
     ...kept(BASE.education),
     ...of("edu").map((c) => ({ id: c.id, custom: true, title: pair(c, "title"), org: optional(c, "org"), dates: pair(c, "dates"), detail: pair(c, "detail") })),
-  ];
+  ]);
 
   CV.lists = BASE.lists.map((list) => ({
     ...list,
-    items: [
+    items: inOrder(list.id, [
       ...kept(list.items),
       ...of("item").filter((c) => c.list === list.id).map((c) => ({ id: c.id, custom: true, bullets: c.bullets, label: pair(c, "label"), org: optional(c, "org"), text: pair(c, "text"), dates: optional(c, "dates"), flag: optional(c, "flag") })),
-    ].map((item) => ({ ...item, added: of("bullet").filter((c) => c.parent === item.id).map(addedBullet) })), // puces ajoutées, après les lignes de `text`
+    ]).map((item) => ({ ...item, added: inOrder(item.id, of("bullet").filter((c) => c.parent === item.id).map(addedBullet)) })), // puces ajoutées, après les lignes de `text`
   }));
 
   CV.languages = {
     ...BASE.languages,
-    items: [...kept(BASE.languages.items), ...of("lang").map((c) => ({ id: c.id, custom: true, text: pair(c, "text"), level: c.level ? DEFAULT_LEVEL : undefined }))],
+    items: inOrder("languages", [...kept(BASE.languages.items), ...of("lang").map((c) => ({ id: c.id, custom: true, text: pair(c, "text"), level: c.level ? DEFAULT_LEVEL : undefined }))]),
   };
 
   const variants = [
@@ -252,7 +277,10 @@ function applySaved(saved) {
   state.hidden = new Set(validIds(saved.hidden).filter((id) => knownLines.has(id)));
   if (saved.identity !== undefined) state.identity = validIdentity(saved.identity);
   state.levels = { ...defaultLevels(), ...validLevels(saved.levels, dataContext()) };
-  if (saved.edits !== undefined) state.edits = mergedEdits(saved, dataContext());
+  if (saved.edits !== undefined) {
+    state.edits = mergedEdits(saved, dataContext());
+    applyCustom(); // l'ordre des éléments est rangé avec les textes
+  }
   if (saved.activeProfile !== undefined) state.activeProfile = validProfileId(saved.activeProfile);
   if (typeof saved.showPhoto === "boolean") state.showPhoto = saved.showPhoto;
   if (typeof saved.onePage === "boolean") state.onePage = saved.onePage;
@@ -392,7 +420,8 @@ function setEdit(key, original, text) {
 
 // Crée un élément dont le texte peut être modifié directement dans le CV.
 // `name` : clé de UI_TEXT.editNames, pour le nom accessible (lecteurs d'écran).
-function editable(tag, className, key, original, name) {
+// `emptyText` (clé de UI_TEXT.emptyText) rend le texte facultatif : on peut le vider, et ce rappel s'affiche à sa place.
+function editable(tag, className, key, original, name, emptyText) {
   const node = el(tag, (className ? className + " " : "") + "edit");
   textWithBreaks(node, shownText(key, original));
   node.contentEditable = "true";
@@ -402,7 +431,26 @@ function editable(tag, className, key, original, name) {
   node.dataset.key = key;
   node.dataset.original = original;
   node.dataset.before = shownText(key, original); // texte avant la saisie en cours, mis à jour quand on quitte le champ
+  if (emptyText) {
+    node.dataset.empty = UI_TEXT.emptyText[emptyText][state.lang];
+    node.setAttribute("aria-placeholder", node.dataset.empty);
+    markEmpty(node, shownText(key, original));
+  }
   return node;
+}
+
+const markEmpty = (node, text) => node.classList.toggle("edit-empty", text === "");
+
+// Champ facultatif resté vide à la création d'un élément ajouté : on complète l'élément lui-même, pour que le texte
+// vaille dans les deux langues, comme s'il avait été saisi à la création. Renvoie false si ce n'est pas ce cas.
+function fillCustomField(key, text) {
+  const [id, field] = key.split(":");
+  const entry = state.custom.find((c) => c.id === id);
+  if (!entry || !field || text === "" || entry[field] !== "" || entry[field + "En"] !== "") return false;
+  entry[field] = cleanField(text, CUSTOM_FIELDS[entry.kind][field]);
+  delete state.edits[state.lang][key];
+  applyCustom();
+  return true;
 }
 
 function readText(node) {
@@ -434,6 +482,7 @@ function showControl(node) {
 
 function setupEditing() {
   const cv = document.getElementById("cv");
+  let layoutChanged = false;
   const target = (event) => (event.target instanceof Element ? event.target.closest("[data-key]") : null);
 
   cv.addEventListener("input", (event) => {
@@ -441,8 +490,10 @@ function setupEditing() {
     if (!node) return;
     const typed = cleanEdit(readText(node)).trim();
     const key = node.dataset.key;
-    // Vide ou trop long : on garde le texte d'avant la saisie.
-    const text = typed === "" || typed.length > LIMITS.text ? node.dataset.before : typed;
+    const optional = node.dataset.empty !== undefined;
+    if (optional) markEmpty(node, typed);
+    // Trop long, ou vide alors que le texte est obligatoire : on garde le texte d'avant la saisie.
+    const text = (typed === "" && !optional) || typed.length > LIMITS.text ? node.dataset.before : typed;
     setEdit(key, node.dataset.original, text);
     saveStateSoon();
     updateQualitySoon();
@@ -450,7 +501,13 @@ function setupEditing() {
 
   cv.addEventListener("click", (event) => {
     const node = target(event);
-    if (node) showControl(node);
+    if (!node) return;
+    // Sur un champ vide, le navigateur laisse le curseur dans le texte modifiable le plus proche : on le place nous-mêmes.
+    if (node.classList.contains("edit-empty")) {
+      node.focus({ preventScroll: true });
+      window.getSelection().collapse(node, 0);
+    }
+    showControl(node);
   });
 
   // Fermeture de l'onglet en pleine édition : on écrit ce qui est en attente.
@@ -462,12 +519,24 @@ function setupEditing() {
   cv.addEventListener("focusout", (event) => {
     const node = target(event);
     if (!node) return;
-    const shown = shownText(node.dataset.key, node.dataset.original);
+    const { key, original, before } = node.dataset;
+    const shown = shownText(key, original);
     if (readText(node) !== shown) {
       node.replaceChildren();
       textWithBreaks(node, shown);
     }
     node.dataset.before = shown;
+    // Un champ facultatif rempli ou vidé change de place dans la page (séparateur, ligne à part) : on la reconstruit,
+    // mais pas pendant que l'utilisateur passe d'un texte à l'autre, car la saisie suivante serait perdue.
+    if ((before === "") !== (shown === "")) {
+      fillCustomField(key, shown);
+      layoutChanged = true;
+    }
+    setTimeout(() => {
+      if (!layoutChanged || cv.contains(document.activeElement)) return;
+      layoutChanged = false;
+      renderCV();
+    });
     saveState();
     syncControls(); // les noms du panneau suivent le nouveau texte
     refitPage(); // le texte a pu s'allonger : on attend la fin de la saisie pour que la page ne bouge pas à chaque touche
@@ -578,6 +647,8 @@ function saveConfig() {
     }
     state.configs.push({ name, data: snapshot() });
   }
+  state.activeProfile = configProfileId(name); // la sélection affichée est celle qu'on vient d'enregistrer
+  saveState();
   saveConfigs();
   input.value = "";
   renderProfiles();
@@ -749,6 +820,13 @@ function textInput({ value, max, label, placeholder, onInput }) {
   return input;
 }
 
+// Champ avec son nom écrit au-dessus.
+function labelled(name, input) {
+  const label = el("label", "field");
+  label.append(el("span", "", name), input);
+  return label;
+}
+
 function group(title) {
   const section = el("section", "group");
   section.appendChild(el("h3", "", title));
@@ -803,6 +881,8 @@ function addCustom(entry) {
     state.summaryChoice = id;
     state.checked.add(CV.summary.id);
   }
+  // Même chose pour une langue : sans sa section cochée, elle resterait invisible.
+  if (entry.kind === "lang") state.checked.add(CV.languages.id);
   if (entry.kind === "lang" && entry.level) state.levels[id] = DEFAULT_LEVEL;
   saveState();
   renderControls();
@@ -890,6 +970,33 @@ function removeButton(id, name) {
   return button;
 }
 
+// Boutons « ↑ » et « ↓ » d'un élément, à côté de son « × ». `items` : son groupe, dans l'ordre affiché.
+function moveButtons(group, items, id, name) {
+  const wrap = el("span", "moves");
+  if (items.length < 2) return wrap;
+  const position = items.findIndex((item) => item.id === id);
+  [[-1, "↑", "moveUp"], [1, "↓", "moveDown"]].forEach(([step, sign, label]) => {
+    const button = el("button", "move", sign);
+    button.type = "button";
+    button.dataset.move = id + ":" + step;
+    // aria-disabled plutôt que disabled : un clic sur un bouton inactif ne doit pas cocher la case du <label>.
+    const inactive = !items[position + step];
+    if (inactive) button.setAttribute("aria-disabled", "true");
+    onSync(() => button.setAttribute("aria-label", UI_TEXT[label][state.lang] + " : " + readName(name)));
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (inactive || !moveItem(group, items, id, step)) return;
+      saveState();
+      renderControls();
+      renderCV();
+      const moved = [...document.querySelectorAll("[data-move]")].find((b) => b.dataset.move === id + ":" + step);
+      if (moved) moved.focus(); // pour appuyer plusieurs fois de suite au clavier
+    });
+    wrap.appendChild(button);
+  });
+  return wrap;
+}
+
 // Formulaire repliable. `key` identifie le formulaire quand le panneau est reconstruit.
 // `fields` : { name, label, type, required?, textarea?, checkbox? } ; `onAdd` reçoit { name: valeur } et renvoie false si l'ajout est refusé.
 function addForm(key, summaryLabel, fields, onAdd, hint) {
@@ -962,23 +1069,23 @@ function levelSlider(item, enabled) {
   const slider = document.createElement("input");
   slider.type = "range";
   slider.min = "0";
-  slider.max = String(LANGUAGE_LEVELS.length - 1);
+  slider.max = String(LANGUAGE_SCALE.length - 1);
   slider.step = "1";
   slider.setAttribute("aria-label", t(item.text));
   const value = el("span", "level-value");
   const show = () => {
     const level = state.levels[item.id];
-    slider.value = String(LANGUAGE_LEVELS.indexOf(level));
-    slider.setAttribute("aria-valuetext", level); // « B2 » plutôt que « 1 »
+    slider.value = String(LANGUAGE_SCALE.indexOf(level));
+    slider.setAttribute("aria-valuetext", level); // « B2 » plutôt que « 3 »
     value.textContent = level;
   };
   slider.addEventListener("input", () => {
-    state.levels[item.id] = LANGUAGE_LEVELS[Number(slider.value)];
+    state.levels[item.id] = LANGUAGE_SCALE[Number(slider.value)];
     show();
     saveStateSoon();
     renderCV();
   });
-  wrapper.append(el("span", "level-end", LANGUAGE_LEVELS[0]), slider, el("span", "level-end", LANGUAGE_LEVELS[LANGUAGE_LEVELS.length - 1]), value);
+  wrapper.append(el("span", "level-end", LANGUAGE_SCALE[0]), slider, el("span", "level-end", LANGUAGE_SCALE[LANGUAGE_SCALE.length - 1]), value);
   onSync(() => {
     slider.disabled = !enabled();
     show();
@@ -1337,6 +1444,23 @@ function photoControls() {
   return box;
 }
 
+// Erreur de téléphone, sous le champ : visible même sans les indications. Affichée quand on quitte le champ
+// (pas pendant la frappe), retirée dès que le numéro est bon.
+const PHONE_ERRORS = ["invalid", "zeroAfterPrefix"];
+function phoneWarning(input) {
+  const message = el("p", "error");
+  message.setAttribute("role", "status");
+  const problem = () => (state.contact.phone ? checkPhone(state.identity.phone || CV.contact.phone, state.lang) : null);
+  const show = () => {
+    const code = problem();
+    message.textContent = PHONE_ERRORS.includes(code) ? UI_TEXT.qPhone[code][state.lang] : "";
+  };
+  input.addEventListener("change", show);
+  input.addEventListener("input", () => { if (!PHONE_ERRORS.includes(problem())) message.textContent = ""; });
+  onSync(show);
+  return message;
+}
+
 function contactControls() {
   const box = group(UI_TEXT.contactLabel[state.lang]);
   CONTACT_FIELDS.forEach((field) => {
@@ -1344,7 +1468,7 @@ function contactControls() {
   });
 
   IDENTITY_FIELDS.forEach((field) => {
-    box.appendChild(textInput({
+    const input = textInput({
       value: state.identity[field],
       max: LIMITS.identity,
       label: UI_TEXT.contactFields[field][state.lang],
@@ -1355,9 +1479,11 @@ function contactControls() {
         saveStateSoon();
         renderCV();
       },
-    }));
+    });
+    box.appendChild(labelled(UI_TEXT.contactFields[field][state.lang], input));
+    if (field === "phone") box.appendChild(phoneWarning(input));
   });
-  box.appendChild(textInput({
+  box.appendChild(labelled(UI_TEXT.contactFields.github[state.lang], textInput({
     value: state.github,
     max: LIMITS.github,
     label: UI_TEXT.contactFields.github[state.lang],
@@ -1367,7 +1493,7 @@ function contactControls() {
       saveStateSoon();
       renderCV();
     },
-  }));
+  })));
 
   const anyShown = () => CONTACT_FIELDS.some((field) => state.contact[field]);
   const toggle = chip("", () => {
@@ -1409,7 +1535,7 @@ function bulletControls(panel, parentId, bullets) {
   bullets.forEach((b) => {
     const name = editedName(b.id, b.text);
     const box = itemCheckbox(b.id, name, { className: "child", enabled: () => isOn(parentId) });
-    box.appendChild(removeButton(b.id, name));
+    box.append(moveButtons(parentId, bullets, b.id, name), removeButton(b.id, name));
     panel.appendChild(box);
   });
   panel.appendChild(addForm("bullet-" + parentId, UI_TEXT.addBullet[state.lang], [{ ...FIELD("bulletText", true, "long"), name: "text" }], (v) => addCustom({ kind: "bullet", parent: parentId, text: v.text }), UI_TEXT.singleLineHint[state.lang]));
@@ -1420,7 +1546,7 @@ function experienceControls() {
   CV.experience.forEach((job) => {
     const name = editedName(job.id + ":title", job.title);
     const jobBox = itemCheckbox(job.id, name, { className: "parent", flag: job.flag });
-    jobBox.appendChild(removeButton(job.id, name));
+    jobBox.append(moveButtons("experience", CV.experience, job.id, name), removeButton(job.id, name));
     exp.appendChild(jobBox);
     bulletControls(exp, job.id, job.bullets);
   });
@@ -1433,7 +1559,7 @@ function educationControls() {
   CV.education.forEach((e) => {
     const name = editedName(e.id + ":title", e.title);
     const box = itemCheckbox(e.id, name);
-    box.appendChild(removeButton(e.id, name));
+    box.append(moveButtons("education", CV.education, e.id, name), removeButton(e.id, name));
     edu.appendChild(box);
   });
   edu.appendChild(addForm("edu", UI_TEXT.add[state.lang], [FIELD("title", true), FIELD("org"), FIELD("dates"), FIELD("detail", false, "long")], (v) => addCustom({ kind: "edu", ...v }), UI_TEXT.addHint[state.lang]));
@@ -1445,7 +1571,7 @@ function listControls(list) {
   list.items.forEach((item) => {
     const name = editedName(item.id + ":label", item.label);
     const itemBox = itemCheckbox(item.id, name, { flag: item.flag });
-    itemBox.appendChild(removeButton(item.id, name));
+    itemBox.append(moveButtons(list.id, list.items, item.id, name), removeButton(item.id, name));
     box.appendChild(itemBox);
     // Une case par ligne (cochée = visible) : on masque une ligne sans toucher aux autres.
     const lines = t(item.text).split("\n");
@@ -1474,7 +1600,7 @@ function languageControls() {
   CV.languages.items.forEach((l) => {
     const name = editedName(l.id, l.text);
     const box = itemCheckbox(l.id, name, { className: "child", enabled });
-    box.appendChild(removeButton(l.id, name));
+    box.append(moveButtons("languages", CV.languages.items, l.id, name), removeButton(l.id, name));
     langs.appendChild(box);
     if (l.level) langs.appendChild(levelSlider(l, () => enabled() && isOn(l.id)));
   });
@@ -1530,31 +1656,48 @@ function renderToolbar() {
 }
 
 // --- Rendu du CV ---
-function row(titleNode, datesNode, orgNode) {
+function row(titleNode, datesNode, orgNode, missing) {
   const r = el("div", "row");
   const heading = el("h4");
   heading.appendChild(titleNode);
   if (orgNode) heading.appendChild(orgNode);
+  heading.append(...missing);
   r.append(heading, datesNode);
   return r;
 }
 
+// Champs facultatifs d'un élément. `fieldText` : texte affiché ; `optionalText` : le même, modifiable et effaçable.
+const originalText = (item, field) => (item[field] ? t(item[field]) : "");
+const fieldText = (item, field) => shownText(item.id + ":" + field, originalText(item, field));
+const optionalText = (tag, className, item, field, emptyText = field) => editable(tag, className, item.id + ":" + field, originalText(item, field), field, emptyText);
+
+// Champs facultatifs vides, proposés après l'intitulé au survol ou quand on modifie l'élément (style.css).
+function missingFields(item, fields) {
+  const missing = fields.filter(([field]) => fieldText(item, field) === "");
+  if (missing.length === 0) return [];
+  const wrap = el("span", "missing");
+  missing.forEach(([field, emptyText]) => wrap.appendChild(optionalText("span", "", item, field, emptyText)));
+  return [wrap];
+}
+const EDUCATION_FIELDS = [["org"], ["dates"], ["detail"]];
+const EXPERIENCE_FIELDS = [["org"], ["dates"]];
+
 // Dates modifiables, ou cellule vide si l'élément n'a pas de dates.
-function datesNode(key, dates) {
-  return dates ? editable("span", "dates", key, dates, "dates") : el("span", "dates");
+function datesNode(item) {
+  return fieldText(item, "dates") ? optionalText("span", "dates", item, "dates") : el("span", "dates");
 }
 
 // Structure et lieu sur la même ligne que l'intitulé (même modèle pour expériences et études).
 function orgInline(item) {
-  if (!item.org) return null;
+  if (!fieldText(item, "org")) return null;
   const wrap = el("span", "org");
-  wrap.append(document.createTextNode(SEPARATORS.org[state.lang]), editable("span", "", item.id + ":org", t(item.org), "org"));
+  wrap.append(document.createTextNode(SEPARATORS.org[state.lang]), optionalText("span", "", item, "org"));
   return wrap;
 }
 
 // Ligne commune aux expériences et aux études : intitulé, structure, dates.
-function entryRow(item) {
-  return row(editable("span", "", item.id + ":title", t(item.title), "title"), datesNode(item.id + ":dates", item.dates ? t(item.dates) : ""), orgInline(item));
+function entryRow(item, fields) {
+  return row(editable("span", "", item.id + ":title", t(item.title), "title"), datesNode(item), orgInline(item), missingFields(item, fields));
 }
 
 // Adresse de la photo choisie : celle importée dans ce navigateur, sinon la photo proposée sélectionnée.
@@ -1579,7 +1722,7 @@ function renderHeader(cv) {
   const identity = el("div", "identity");
   const name = state.identity.name || CV.name;
   identity.appendChild(el("h1", "", name));
-  if (state.showSubtitle) identity.appendChild(editable("p", "subtitle", "subtitle", t(CV.subtitle), "subtitle"));
+  if (state.showSubtitle) identity.appendChild(editable("p", "subtitle", "subtitle", t(CV.subtitle), "subtitle", "subtitle"));
   const contactParts = [
     state.contact.address && (state.identity.address || t(CV.contact.address)),
     state.contact.phone && (state.identity.phone || CV.contact.phone),
@@ -1604,7 +1747,7 @@ function renderHeader(cv) {
   header.appendChild(identity);
   if (isOn(CV.summary.id)) {
     const variant = CV.summary.variants.find((v) => v.id === state.summaryChoice);
-    header.appendChild(editable("p", "summary", variant.key, t(variant.text), "summary"));
+    header.appendChild(editable("p", "summary", variant.key, t(variant.text), "summary", "summary"));
   }
   cv.appendChild(header);
 }
@@ -1633,7 +1776,7 @@ function renderExperience(cv) {
   section.appendChild(el("h2", "", t(CV.labels.experience)));
   jobs.forEach((job) => {
     const block = el("div", "entry");
-    block.appendChild(entryRow(job));
+    block.appendChild(entryRow(job, EXPERIENCE_FIELDS));
     const bullets = job.bullets.filter((b) => isOn(b.id));
     if (bullets.length > 0) {
       const ul = el("ul");
@@ -1657,7 +1800,7 @@ function startMonth(dates) {
 
 // Du plus ancien au plus récent, d'après la date affichée (donc modifiée, le cas échéant).
 function chronological(items) {
-  const start = (item) => startMonth(item.dates ? shownText(item.id + ":dates", t(item.dates)) : "");
+  const start = (item) => startMonth(fieldText(item, "dates"));
   return [...items].sort((a, b) => start(a) - start(b));
 }
 
@@ -1667,11 +1810,9 @@ function timelineNode(items) {
   timeline.style.setProperty("--columns", String(Math.min(items.length, TIMELINE_MAX_COLUMNS)));
   chronological(items).forEach((e) => {
     const step = el("div", "step");
-    step.appendChild(datesNode(e.id + ":dates", e.dates ? t(e.dates) : ""));
-    step.appendChild(el("h4")).appendChild(editable("span", "", e.id + ":title", t(e.title), "title"));
-    if (e.org) step.appendChild(editable("p", "org", e.id + ":org", t(e.org), "org"));
-    const detail = e.detail ? t(e.detail) : "";
-    if (detail) step.appendChild(editable("p", "detail", e.id + ":detail", detail, "detail"));
+    step.appendChild(datesNode(e));
+    step.appendChild(el("h4")).append(editable("span", "", e.id + ":title", t(e.title), "title"), ...missingFields(e, EDUCATION_FIELDS));
+    ["org", "detail"].filter((field) => fieldText(e, field)).forEach((field) => step.appendChild(optionalText("p", field, e, field)));
     timeline.appendChild(step);
   });
   return timeline;
@@ -1689,9 +1830,8 @@ function renderEducation(cv) {
   }
   items.forEach((e) => {
     const block = el("div", "entry");
-    block.appendChild(entryRow(e));
-    const detail = e.detail ? t(e.detail) : "";
-    if (detail) block.appendChild(editable("p", "detail", e.id + ":detail", detail, "detail"));
+    block.appendChild(entryRow(e, EDUCATION_FIELDS));
+    if (fieldText(e, "detail")) block.appendChild(optionalText("p", "detail", e, "detail"));
     section.appendChild(block);
   });
   cv.appendChild(section);
@@ -1706,14 +1846,16 @@ function renderLists(cv, onlyIds) {
     const ul = el("ul", "extra");
     items.forEach((item) => {
       const li = el("li");
-      const text = item.text ? t(item.text) : "";
+      const text = originalText(item, "text");
+      const severalLines = text.includes("\n") || item.bullets;
+      const inRow = Boolean(fieldText(item, "dates") || fieldText(item, "org"));
       const label = editable("strong", "", item.id + ":label", t(item.label), "label");
       // Avec des dates ou une structure (org, ex. l'environnement technique d'un projet), la ligne suit le modèle
       // des expériences : intitulé et structure à gauche, dates à droite.
-      if (item.dates || item.org) li.appendChild(row(label, datesNode(item.id + ":dates", item.dates ? t(item.dates) : ""), orgInline(item)));
-      else li.appendChild(label);
+      const missing = missingFields(item, [["org", "environment"], ["dates"], ...(severalLines ? [] : [["text"]])]);
+      li.appendChild(inRow ? row(label, datesNode(item), orgInline(item), missing) : label);
       const sub = el("ul", "sub");
-      if (text.includes("\n") || item.bullets) {
+      if (severalLines) {
         const lineIds = itemLineIds(item);
         text.split("\n").forEach((part, i) => {
           if (state.hidden.has(lineIds[i])) return;
@@ -1721,15 +1863,16 @@ function renderLists(cv, onlyIds) {
           subItem.appendChild(editable("span", "", item.id + ":text" + i, part, "text"));
           sub.appendChild(subItem);
         });
-      } else if (text) {
-        const phrase = editable("span", "", item.id + ":text", text, "text");
-        if (item.dates || item.org) {
+      } else if (fieldText(item, "text")) {
+        const phrase = optionalText("span", "", item, "text");
+        if (inRow) {
           // Le titre occupe toute sa ligne (dates à droite) : « : texte » commencerait la suivante par deux-points.
           const subItem = el("li");
           subItem.appendChild(phrase);
           sub.appendChild(subItem);
         } else li.append(document.createTextNode(SEPARATORS.label[state.lang]), phrase);
       }
+      if (!inRow) li.append(...missing);
       addedBullets(item).filter((b) => isOn(b.id)).forEach((b) => {
         const subItem = el("li");
         subItem.appendChild(editable("span", "", b.id, t(b.text), "bullet"));
@@ -1770,7 +1913,15 @@ function renderSkills(cv) {
   section.lastElementChild.appendChild(li);
 }
 
-function renderCV() {
+// Vider puis remplir la page (ou mesurer son contenu) la raccourcit un instant : le navigateur remonterait en haut.
+function keepScroll(change) {
+  const { scrollX, scrollY } = window;
+  change();
+  if (window.scrollX !== scrollX || window.scrollY !== scrollY) window.scrollTo(scrollX, scrollY);
+}
+
+const renderCV = () => keepScroll(buildCV);
+function buildCV() {
   const cv = document.getElementById("cv");
   cv.replaceChildren();
   renderHeader(cv);
@@ -1806,7 +1957,9 @@ function linesLeft(cv) {
   const limit = document.getElementById("a4-probe").getBoundingClientRect().height - FIT_MARGIN_PX;
   const previousMin = cv.style.minHeight;
   cv.style.minHeight = "0";
+  cv.classList.add("measuring"); // sans les rappels des champs vides, qui ne s'impriment pas
   const free = limit / fit - cv.scrollHeight;
+  cv.classList.remove("measuring");
   cv.style.minHeight = previousMin;
   return Math.floor(free / lineHeightPx(cv));
 }
@@ -1853,13 +2006,18 @@ function computeQuality() {
   return { lines, alerts };
 }
 
-function updateQuality() {
+const updateQuality = () => keepScroll(measureQuality);
+function measureQuality() {
   clearTimeout(qualityTimer);
   qualityTimer = null;
   if (typeof document === "undefined") return;
   const box = document.getElementById("quality");
   if (!box) return;
   const { lines, alerts } = computeQuality();
+  // Sous le bouton d'export, donc visible même sans les indications. Avec « Tenir sur une page », fitOnePage s'en charge.
+  const overflow = !state.onePage && lines < 0 ? UI_TEXT.qLinesOver[state.lang].replace("{n}", String(-lines)) : "";
+  const warning = document.getElementById("fit-warning");
+  if (!state.onePage && warning.textContent !== overflow) warning.textContent = overflow;
   const counter = lines >= 0 ? UI_TEXT.qLinesLeft[state.lang].replace("{n}", String(lines)) : UI_TEXT.qLinesOver[state.lang].replace("{n}", String(-lines));
   box.replaceChildren(el("p", lines >= 0 ? "quality-ok" : "error", counter));
   if (alerts.length === 0) {
@@ -1892,14 +2050,19 @@ const FIT_MIN = 0.5;
 const FIT_PRECISION = 0.01;
 const FIT_MARGIN_PX = 2; // marge de sécurité : une page imprimée arrondit autrement qu'à l'écran
 function fitOnePage(cv) {
+  cv.classList.add("measuring");
+  fitPage(cv);
+  cv.classList.remove("measuring");
+}
+function fitPage(cv) {
   cv.style.setProperty("--cv-title", state.titleColor);
   cv.classList.toggle("one-page", state.onePage);
   setPageMargins(state.onePage);
   cv.style.setProperty("--fit", "1");
   cv.style.setProperty("--tight", "0");
+  if (!state.onePage) return; // l'avertissement est alors posé par measureQuality
   const warning = document.getElementById("fit-warning");
   warning.textContent = "";
-  if (!state.onePage) return;
   const limit = document.getElementById("a4-probe").getBoundingClientRect().height - FIT_MARGIN_PX;
   // On mesure le contenu seul (comme à l'impression, où min-height est supprimée), pas la page A4 minimale.
   cv.style.minHeight = "0";
@@ -1935,8 +2098,10 @@ function fitOnePage(cv) {
 
 // Remesure la page sans la reconstruire (texte modifié, police ou photo arrivée après le rendu, impression).
 function refitPage() {
-  fitOnePage(document.getElementById("cv"));
-  updateQuality();
+  keepScroll(() => {
+    fitOnePage(document.getElementById("cv"));
+    updateQuality();
+  });
 }
 
 // --- Démarrage ---

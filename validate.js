@@ -32,6 +32,7 @@ const CUSTOM_REQUIRED = { exp: "title", bullet: "text", edu: "title", item: "lab
 const CONTACT_FIELDS = ["address", "phone", "email", "github"];
 const IDENTITY_FIELDS = ["name", "address", "phone", "email"];
 const CUSTOM_ID = /^c[a-z0-9]{4,12}$/;
+const LANGUAGE_SCALE = ["A1", "A2", "B1", "B2", "C1", "C2"]; // niveaux du cadre européen, du plus faible au plus fort
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const DEFAULT_TITLE_COLOR = "#5b4391"; // violet foncé d'origine des titres
 
