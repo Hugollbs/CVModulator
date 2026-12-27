@@ -291,6 +291,12 @@ test("renderLists : l'environnement d'un projet (org) s'affiche sur la ligne de 
   same(findByClass(container, "sub").textContent, "Phrase");
 });
 
+test("renderLists : avec des dates, une phrase seule passe en sous-puce, sans deux-points", () => {
+  const container = renderOneListItem({ id: "zz-dates", label: { fr: "Nom" }, dates: { fr: "2026" }, text: { fr: "Phrase" } });
+  same(findByClass(container, "sub").textContent, "Phrase");
+  assert(!container.textContent.includes(SEPARATORS.label.fr + "Phrase"), "aucun deux-points attendu : " + JSON.stringify(container.textContent));
+});
+
 test("renderLists : sans org ni dates, le format « nom : texte » reste inchangé", () => {
   const container = renderOneListItem({ id: "zz-simple", label: { fr: "Nom" }, text: { fr: "Texte" } });
   assert(!findByClass(container, "row"), "pas de ligne de titre attendue");
